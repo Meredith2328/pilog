@@ -17,3 +17,5 @@ preview: 遇到的每一个鲜活的家伙都弥足珍贵
 [Xia's Blog](https://hz-xiaxz.github.io/typst-blog/ "natsu san的Blog，有趣的物理人！")
 
 [CodingMizore's Blog](https://codingmizore.github.io/ "我终于等到CodingMizore开Blog了我太激动了")
+
+[御琳书屋](https://nekyulin.github.io/ "Nekyulin老师的Blog，写数学与人工智能，也聊音乐和小说")
