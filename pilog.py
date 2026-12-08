@@ -41,13 +41,13 @@ def _ctx(cfg):
 
 
 def cmd_build(args) -> None:
-    from build import build_site
+    from generator.build import build_site
 
     build_site(ROOT / "config.json", clean=args.clean)
 
 
 def cmd_serve(args) -> None:
-    import serve
+    from generator import server as serve
 
     serve.start_server(args.host, args.port, args.watch)
 
@@ -180,7 +180,7 @@ def cmd_delete(args) -> None:
 
 
 def cmd_publish(args) -> None:
-    from publish import run_publish
+    from generator.publish import run_publish
 
     result = run_publish(args.message, build=not args.skip_build)
     if result.get("output"):

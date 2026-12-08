@@ -1,457 +1,3 @@
-<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>pilog 本地工作台</title>
-<style>
-:root {
-  --paper:#f7f7f7; --panel:#f1f3f4; --hairline:#dadce0; --ink:#3c4043;
-  --text:#5f6368; --mute:#9aa0a6; --accent:#1a73e8; --hl:#fbbc04; --shadow:#e8eaed;
-  --mono:"JetBrains Mono","Cascadia Code",Consolas,monospace;
-}
-*{box-sizing:border-box}
-body{margin:0;background:var(--paper);color:var(--ink);font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;font-size:14px}
-a{color:var(--accent)}
-.topbar{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:2px solid var(--ink);flex-wrap:wrap;position:sticky;top:0;background:var(--paper);z-index:50}
-.topbar h1{font-family:var(--mono);font-size:14px;letter-spacing:.08em;margin:0;padding:4px 10px;background:var(--ink);color:var(--paper)}
-.local-badge{font-family:var(--mono);font-size:11px;border:2px solid #188038;color:#188038;padding:2px 8px}
-.tabs{display:flex;margin-left:8px}
-.tab{appearance:none;font-family:var(--mono);font-size:12px;font-weight:700;background:var(--paper);color:var(--ink);border:2px solid var(--ink);border-right-width:1px;padding:5px 14px;cursor:pointer}
-.tab.is-active{background:var(--ink);color:var(--paper)}
-.spacer{flex:1}
-.btn{appearance:none;font-family:var(--mono);font-size:12px;font-weight:700;color:var(--ink);background:var(--paper);border:2px solid var(--ink);padding:5px 12px;cursor:pointer;box-shadow:3px 3px 0 var(--shadow)}
-.btn:hover{background:var(--ink);color:var(--paper)}
-.btn:disabled{opacity:.35;cursor:not-allowed;box-shadow:none}
-.btn:disabled:hover{background:var(--paper);color:var(--ink)}
-.btn.small{padding:2px 8px;font-size:11px;box-shadow:2px 2px 0 var(--shadow)}
-.btn.ghost{border-color:var(--hairline);box-shadow:none}
-.btn.ghost:hover{border-color:var(--ink)}
-.layout{display:none;padding:16px 18px}
-.layout.is-active{display:block}
-
-/* ---------- preview ---------- */
-.pv-stage{max-width:1080px;margin:0 auto;background:var(--paper);border:2px solid var(--ink);box-shadow:6px 6px 0 var(--shadow)}
-.pv-banner{height:130px;background-size:cover;background-position:center top;background-color:var(--panel);border-bottom:2px solid var(--ink);position:relative;cursor:pointer}
-.pv-banner.is-default{height:120px;background-size:auto 100%;background-repeat:repeat-x;background-position:left top;image-rendering:pixelated}
-.pv-banner .pv-hint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:12px;color:var(--paper);background:rgba(60,64,67,.55);opacity:0;transition:opacity .15s}
-.pv-banner:hover .pv-hint{opacity:1}
-.pv-banner .pv-del{position:absolute;top:6px;right:8px;background:var(--ink);color:var(--paper);border:none;font-family:var(--mono);cursor:pointer;padding:2px 8px;display:none}
-.pv-banner:hover .pv-del{display:block}
-.pv-header{padding:16px 22px 10px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;position:relative}
-.pv-logo{position:relative;cursor:pointer}
-.pv-logo img{width:34px;height:34px;image-rendering:pixelated;border:2px solid var(--ink);padding:2px;background:var(--paper)}
-.pv-logo .pv-hint{position:absolute;left:0;top:110%;font-family:var(--mono);font-size:10px;color:var(--accent);background:var(--paper);border:1px solid var(--hairline);padding:1px 5px;display:none;white-space:nowrap;z-index:5}
-.pv-logo:hover .pv-hint{display:block}
-.pv-logo .logo-del{position:absolute;right:-10px;top:-10px;background:var(--ink);color:var(--paper);border:none;font-family:var(--mono);cursor:pointer;padding:0 5px;display:none}
-.pv-logo:hover .logo-del{display:block}
-.pv-title{font-family:var(--mono);font-weight:700;font-size:17px;letter-spacing:.08em}
-.pv-sub{font-family:var(--mono);font-size:10px;color:var(--mute);letter-spacing:.12em}
-.pv-nav{border-top:1px solid var(--hairline);border-bottom:1px solid var(--hairline);background:var(--panel);padding:4px 22px;display:flex;gap:2px;flex-wrap:wrap;align-items:center}
-.pv-nav-item{position:relative;font-family:var(--mono);font-size:12.5px;font-weight:700;color:var(--text);padding:6px 10px;border:1px dashed transparent}
-.pv-nav-item:hover{border-color:var(--accent);color:var(--ink);background:var(--paper)}
-.pv-nav-item .nav-ops{position:absolute;top:100%;left:0;display:none;background:var(--paper);border:2px solid var(--ink);box-shadow:3px 3px 0 var(--shadow);padding:6px;z-index:20;min-width:300px}
-.pv-nav-item:hover .nav-ops{display:block}
-.nav-edit{display:flex;gap:4px;flex-wrap:wrap;padding:3px 0;align-items:center;font-family:var(--mono);font-size:11px}
-.nav-edit label{color:var(--mute);min-width:52px}
-.nav-edit input{font-family:var(--mono);font-size:11px;border:1px solid var(--hairline);padding:2px 5px;width:120px}
-.nav-edit input.nav-href{width:180px}
-.nav-child{padding-left:14px;border-left:2px solid var(--hairline);margin-left:6px}
-.nav-hint{font-family:var(--mono);font-size:10px;color:var(--mute);padding:2px 0}
-.pv-nav-add{font-family:var(--mono);font-size:11px;font-weight:700;color:var(--accent);background:none;border:1px dashed var(--accent);padding:4px 10px;cursor:pointer;margin-left:6px}
-.pv-tabs{display:flex;padding:12px 22px 0;gap:0}
-.pv-tab{appearance:none;font-family:var(--mono);font-size:12px;font-weight:700;border:2px solid var(--ink);border-right-width:1px;padding:5px 14px;color:var(--ink);background:var(--paper);cursor:pointer}
-.pv-tab.is-active{background:var(--ink);color:var(--paper)}
-.pv-pane{display:none;padding:18px 22px 30px}
-.pv-pane.is-active{display:block}
-.zone-label{font-family:var(--mono);font-size:11px;letter-spacing:.14em;color:var(--mute);border-bottom:1px solid var(--hairline);padding-bottom:4px;margin:18px 0 10px;display:flex;align-items:center;gap:8px}
-.zone-label .zone-del{font-size:10px;color:var(--mute);border:1px solid var(--hairline);padding:0 4px;cursor:pointer}
-.pv-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:18px}
-.pv-card{display:flex;background:var(--paper);border:2px solid var(--ink);box-shadow:4px 4px 0 var(--shadow);cursor:grab;position:relative;transition:opacity .12s}
-.pv-card.is-highlight{border-color:var(--hl);outline:3px solid var(--hl);outline-offset:-3px}
-.pv-card.is-hidden{opacity:.6}
-.pv-hidden{background:var(--ink);color:var(--paper);font-family:var(--mono);font-size:9.5px;padding:1px 5px}
-.pv-card.is-dragging{opacity:.35}
-.pv-card:hover{box-shadow:6px 6px 0 var(--shadow)}
-.pv-card .card-body{flex:1;padding:12px 14px;min-width:0}
-.pv-card .card-meta{display:flex;gap:6px;align-items:center;font-family:var(--mono);font-size:10.5px;color:var(--mute)}
-.pv-card .pin-badge{background:var(--ink);color:var(--paper);padding:0 5px}
-.pv-card h3{margin:6px 0 4px;font-size:16px}
-.pv-card .card-pre{font-size:12px;color:var(--text);margin:0 0 6px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.pv-card .card-tags{font-family:var(--mono);font-size:10px;color:var(--mute)}
-.pv-card .card-img{flex:0 0 120px;border-left:2px solid var(--ink);background:var(--panel);position:relative;min-height:150px;display:flex;align-items:center;justify-content:center;overflow:hidden}
-.pv-card .card-img img{width:100%;height:100%;object-fit:cover;display:block}
-.pv-card .card-img .noimg{font-family:var(--mono);font-size:10px;color:var(--mute)}
-.pv-card .card-img .drop-hint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:10px;color:var(--accent);background:rgba(247,247,247,.85);border:2px dashed var(--accent);opacity:0;pointer-events:none}
-.pv-card.dragover .drop-hint{opacity:1}
-.pv-card .card-hints{position:absolute;bottom:0;left:0;right:0;font-family:var(--mono);font-size:9.5px;color:var(--mute);background:rgba(247,247,247,.9);border-top:1px solid var(--hairline);padding:2px 8px;display:none;justify-content:space-between}
-.pv-card:hover .card-hints{display:flex}
-.drop-ind{height:4px;background:var(--accent);margin:2px 0;display:none}
-.import-ph{position:relative;border:3px dashed var(--accent);background:rgba(232,240,254,.55);display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:12px;color:var(--accent);min-height:80px;grid-column:1/-1}
-.pv-footer{border-top:2px solid var(--ink);padding:14px 22px;font-family:var(--mono);font-size:11px;color:var(--mute);display:flex;gap:10px;flex-wrap:wrap}
-.ghost-card{position:fixed;z-index:200;pointer-events:none;opacity:.85;transform:rotate(1deg)}
-
-/* preview tree */
-.pv-tree-wrap{background:var(--paper);border:2px solid var(--ink);box-shadow:4px 4px 0 var(--shadow);padding:14px 18px;max-height:560px;overflow:auto}
-.pv-tree{list-style:none;margin:0;padding:0;font-family:var(--mono);font-size:13px}
-.pv-tree ul{list-style:none;margin:0;padding-left:22px;border-left:1px solid var(--hairline);margin-left:10px}
-.pv-tree .tr{display:flex;align-items:center;gap:6px;padding:4px 6px;cursor:pointer;border:1px solid transparent}
-.pv-tree .tr:hover{background:var(--panel);border-color:var(--hairline)}
-.pv-tree .tr.toggle{font-size:10px;width:16px}
-.pv-tree .folder > .tr{font-weight:700}
-.pv-tree .file.is-hl > .tr{outline:3px solid var(--hl);outline-offset:-3px;background:#fffbe8}
-.pv-tree .tr .date{margin-left:auto;font-size:10px;color:var(--mute)}
-.pv-tree .folder:not(.open) > ul{display:none}
-.pv-tree .folder:not(.open) > .tr .toggle{transform:rotate(-90deg)}
-.tree-drop{outline:3px solid var(--accent);outline-offset:-3px;background:#e8f0fe}
-
-/* preview graph */
-.pv-graph-box{position:relative;height:520px;background-color:var(--paper);background-image:radial-gradient(var(--hairline) 1.2px,transparent 1.2px);background-size:14px 14px;border:2px solid var(--ink);box-shadow:4px 4px 0 var(--shadow);overflow:hidden}
-.pv-graph-box svg{width:100%;height:100%;display:block;shape-rendering:crispEdges}
-.pv-graph-loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-family:var(--mono);color:var(--mute)}
-.pv-graph-toolbar{display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
-.pv-graph-stats{font-family:var(--mono);font-size:11px;color:var(--text);margin-right:auto}
-
-/* ---------- change drawer ---------- */
-.drawer-mask{position:fixed;inset:0;background:rgba(60,64,67,.3);z-index:99;display:none}
-.drawer-mask.open{display:block}
-.drawer{position:fixed;right:0;top:0;bottom:0;width:380px;background:var(--paper);border-left:2px solid var(--ink);box-shadow:-5px 0 0 var(--shadow);z-index:100;transform:translateX(105%);transition:transform .18s}
-.drawer.open{transform:none}
-.drawer h2{margin:0;padding:12px 14px;background:var(--ink);color:var(--paper);font-family:var(--mono);font-size:13px;letter-spacing:.1em;display:flex;align-items:center}
-.drawer h2 .drawer-close{margin-left:auto;background:none;border:1px solid var(--paper);color:var(--paper);cursor:pointer;font-size:13px;padding:0 7px}
-.drawer .log{padding:10px 12px;overflow-y:auto;max-height:calc(100vh - 60px)}
-.log-item{border:1px solid var(--hairline);padding:8px 10px;margin-bottom:8px;font-family:var(--mono);font-size:11px}
-.log-item b{display:block;margin-bottom:4px}
-.log-item .f{color:var(--text)}
-.log-item .act-mod,.log-item .act-restored{color:var(--accent)}
-.log-item .act-imported,.log-item .act-new{color:#188038}
-.log-item .act-del{color:#c5221f}
-
-/* ---------- modal ---------- */
-.modal-mask{position:fixed;inset:0;background:rgba(60,64,67,.45);z-index:120;display:none;align-items:flex-start;justify-content:center;padding:40px 16px}
-.modal-mask.open{display:flex}
-.modal{background:var(--paper);border:2px solid var(--ink);box-shadow:8px 8px 0 rgba(0,0,0,.2);width:680px;max-width:100%;max-height:88vh;overflow-y:auto}
-.modal h3{margin:0;padding:10px 14px;background:var(--ink);color:var(--paper);font-family:var(--mono);font-size:13px}
-.modal .body{padding:14px;display:flex;flex-direction:column;gap:10px}
-.field{display:flex;flex-direction:column;gap:4px;font-family:var(--mono);font-size:11.5px;color:var(--text)}
-.field input,.field textarea,.field select{font-family:var(--mono);font-size:12.5px;border:2px solid var(--hairline);background:var(--paper);padding:5px 8px;color:var(--ink)}
-.field input:focus,.field textarea:focus{border-color:var(--ink)}
-.checks{display:flex;gap:16px;font-family:var(--mono);font-size:12px;flex-wrap:wrap}
-.checks label{display:flex;gap:6px;align-items:center}
-.img-pick{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:6px;max-height:180px;overflow-y:auto}
-.img-pick img{width:100%;height:48px;object-fit:contain;border:2px solid var(--hairline);cursor:pointer;image-rendering:pixelated}
-.img-pick img:hover{border-color:var(--accent)}
-.modal .actions{display:flex;gap:8px;justify-content:flex-end;padding:0 14px 14px}
-.import-item{border:1px solid var(--hairline);padding:8px 10px}
-.import-item h4{margin:0 0 6px;font-family:var(--mono);font-size:12px}
-.import-item .ref-row{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:11px;padding:2px 0;flex-wrap:wrap}
-.import-item .ref-row .st-missing{color:#c5221f}
-.import-item .ref-row .st-found{color:#188038}
-
-/* ---------- config tab ---------- */
-.cfg-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;max-width:1100px}
-.cfg-panel{background:var(--paper);border:2px solid var(--ink);box-shadow:4px 4px 0 var(--shadow)}
-.cfg-panel h3{margin:0;background:var(--ink);color:var(--paper);font-family:var(--mono);font-size:12px;letter-spacing:.1em;padding:6px 12px}
-.cfg-panel .body{padding:12px;display:flex;flex-direction:column;gap:8px}
-.cfg-panel .path{font-family:var(--mono);font-size:10px;color:var(--mute);padding:6px 12px;border-top:1px solid var(--hairline)}
-.cfg-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-family:var(--mono);font-size:11.5px}
-.cfg-row label{color:var(--text)}
-.cfg-row input[type=text]{flex:1;min-width:0;font-family:var(--mono);font-size:12px;border:1px solid var(--hairline);padding:3px 6px}
-.cfg-row input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent)}
-
-/* ---------- files tab ---------- */
-.img-layout{display:grid;grid-template-columns:200px 1fr 340px;gap:14px;align-items:start}
-.panel{background:var(--paper);border:2px solid var(--ink);box-shadow:4px 4px 0 var(--shadow)}
-.panel h2{margin:0;font-family:var(--mono);font-size:11.5px;letter-spacing:.1em;background:var(--ink);color:var(--paper);padding:6px 10px}
-.folders{padding:8px;max-height:50vh;overflow:auto}
-.folder-item{padding:3px 8px;cursor:pointer;font-family:var(--mono);font-size:12px;border:1px solid transparent}
-.folder-item:hover{background:var(--panel)}
-.folder-item.is-active{background:var(--ink);color:var(--paper)}
-.dropzone{margin:10px;border:2px dashed var(--hairline);padding:18px;text-align:center;color:var(--mute);font-family:var(--mono);font-size:12px;cursor:pointer}
-.dropzone.dragover{border-color:var(--accent);color:var(--accent);background:#e8f0fe}
-.dropzone input{display:none}
-.grid{margin:0 10px 10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px;max-height:34vh;overflow:auto}
-.thumb{border:2px solid var(--hairline);cursor:pointer;background:var(--panel);padding:3px;text-align:center}
-.thumb:hover{border-color:var(--ink)}
-.thumb.is-active{border-color:var(--ink);box-shadow:2px 2px 0 var(--shadow)}
-.thumb img{width:100%;height:56px;object-fit:contain;image-rendering:pixelated}
-.thumb .tname{font-family:var(--mono);font-size:9.5px;color:var(--text);word-break:break-all;display:block}
-.docs{margin:0 10px 12px;border-top:2px solid var(--hairline)}
-.docs h4{margin:6px 0;font-family:var(--mono);font-size:10.5px;color:var(--mute);letter-spacing:.12em}
-.doc-row{display:flex;gap:8px;align-items:center;font-family:var(--mono);font-size:12px;padding:4px 6px;border:1px solid transparent;cursor:pointer}
-.doc-row:hover{background:var(--panel);border-color:var(--hairline)}
-.doc-row .dpath{color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.doc-row .dopen{margin-left:auto;color:var(--accent);font-size:11px}
-.editor{padding:10px}
-.canvas-box{position:relative;height:220px;background:var(--panel);border:2px solid var(--hairline);overflow:hidden;margin-bottom:8px}
-#editor-canvas{display:block;width:100%;height:100%}
-.crop-rect{position:absolute;border:2px solid var(--accent);background:rgba(26,115,232,.12);pointer-events:none;display:none}
-.controls{display:flex;flex-direction:column;gap:8px}
-.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-family:var(--mono);font-size:11px;color:var(--text)}
-.row input[type=range]{flex:1}
-.tools{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-.tool-btn{appearance:none;font-family:var(--mono);font-size:11px;font-weight:700;border:2px solid var(--hairline);background:var(--paper);color:var(--text);padding:3px 9px;cursor:pointer}
-.tool-btn.is-active{border-color:var(--ink);background:var(--ink);color:var(--paper)}
-.swatches{display:flex;gap:4px;align-items:center}
-.swatch{width:18px;height:18px;border:2px solid var(--hairline);cursor:pointer}
-.swatch.is-active{border-color:var(--ink);outline:2px solid var(--ink);outline-offset:1px}
-.actions{display:flex;gap:6px;flex-wrap:wrap}
-.snippet{font-family:var(--mono);font-size:10.5px;background:var(--panel);border:1px solid var(--hairline);padding:5px 8px;word-break:break-all;display:flex;gap:6px;align-items:center}
-.snippet code{flex:1}
-.hint{font-family:var(--mono);font-size:10px;color:var(--mute);line-height:1.6}
-.empty{color:var(--mute);font-family:var(--mono);font-size:12px;padding:16px;text-align:center}
-.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:var(--paper);font-family:var(--mono);font-size:12px;padding:9px 16px;border:2px solid var(--ink);box-shadow:4px 4px 0 rgba(0,0,0,.25);opacity:0;pointer-events:none;transition:opacity .15s;z-index:300;max-width:70vw}
-.toast.show{opacity:1}
-.toast .tf{color:var(--hl)}
-@media(max-width:980px){.img-layout{grid-template-columns:1fr}.folders{max-height:24vh}.pv-grid{grid-template-columns:1fr}}
-</style>
-</head>
-<body>
-<div class="topbar">
-  <h1>pilog · 本地工作台</h1>
-  <span class="local-badge">仅本机可见</span>
-  <div class="tabs">
-    <button class="tab is-active" data-tab="preview">预览编辑</button>
-    <button class="tab" data-tab="files">文件管理</button>
-    <button class="tab" data-tab="config">配置</button>
-  </div>
-  <span class="spacer"></span>
-  <button class="btn" id="btn-undo" title="撤销 (Ctrl+Z)">↩ 撤销</button>
-  <button class="btn" id="btn-redo" title="重做 (Ctrl+Y)">↪ 重做</button>
-  <button class="btn" id="btn-log" title="变更记录">变更记录</button>
-  <button class="btn" id="btn-rebuild">重新构建</button>
-  <a class="btn ghost" href="/write" target="_blank" title="手机写作（局域网内手机也可打开）">手机写作 ↗</a>
-  <a class="btn ghost" href="/" target="_blank">打开博客 ↗</a>
-</div>
-
-<!-- ============ preview tab ============ -->
-<div class="layout is-active" id="tab-preview">
-  <div class="pv-stage" id="pv-stage">
-    <div class="pv-banner" id="pv-banner" title="点击替换背景长图">
-      <span class="pv-hint">点击或拖入图片替换背景长图</span>
-      <button class="pv-del" id="banner-del" type="button" title="删除背景图">× 删除</button>
-    </div>
-    <div class="pv-header">
-      <div class="pv-logo" id="pv-logo" title="点击更换头图">
-        <img id="pv-logo-img" alt="logo">
-        <span class="pv-hint">点击或拖入图片更换头图</span>
-        <button class="logo-del" id="logo-del" type="button" title="恢复默认小恐龙">×</button>
-      </div>
-      <div>
-        <div class="pv-title" id="pv-title"></div>
-        <div class="pv-sub" id="pv-sub"></div>
-      </div>
-      <div style="margin-left:auto" class="pv-socials" id="pv-socials"></div>
-    </div>
-    <div class="pv-nav" id="pv-nav"></div>
-    <div class="pv-tabs">
-      <button class="pv-tab is-active" data-pvview="cards" type="button">卡片视图</button>
-      <button class="pv-tab" data-pvview="tree" type="button">清单视图</button>
-      <button class="pv-tab" data-pvview="graph" type="button">图谱视图</button>
-    </div>
-    <div class="pv-pane is-active" id="pv-pane-cards">
-      <div class="zone-label" id="pin-zone-label" style="display:none">▣ 置顶区（拖入即置顶）<span class="zone-del" id="pin-clear" title="取消全部置顶">清空</span></div>
-      <div class="pv-grid" id="pin-grid" style="margin-bottom:18px"></div>
-      <div class="zone-label">▤ 全部文章（拖拽排序 · 双击编辑 · 可拖入 Markdown）</div>
-      <div class="pv-grid" id="main-grid"></div>
-    </div>
-    <div class="pv-pane" id="pv-pane-tree">
-      <div class="pv-tree-wrap" id="pv-tree-wrap">
-        <ul class="pv-tree" id="pv-tree"></ul>
-      </div>
-      <p class="hint">双击文章行编辑；把 Markdown 或文件夹拖到某个目录上即可导入到该目录。</p>
-    </div>
-    <div class="pv-pane" id="pv-pane-graph">
-      <div class="pv-graph-toolbar">
-        <span class="pv-graph-stats" id="graph-stats"></span>
-        <button class="btn small" id="graph-expand-all" type="button">展开全部</button>
-        <button class="btn small" id="graph-collapse-all" type="button">折叠全部</button>
-        <button class="btn small is-on" id="graph-snake" type="button">贪吃蛇 开</button>
-        <button class="btn small" id="graph-fit" type="button">适应视图</button>
-      </div>
-      <div class="pv-graph-box" id="graph-wrap">
-        <svg id="graph-svg"></svg>
-        <div id="graph-tip" hidden></div>
-        <div class="pv-graph-loading" id="graph-loading">正在准备图谱…</div>
-      </div>
-      <script type="application/json" id="graph-data" data-root="/" data-collapse="25"></script>
-      <p class="hint">图谱会先显示最近一次构建结果；检测到内容变化时会在后台重建并自动更新。</p>
-    </div>
-    <div class="pv-footer" id="pv-footer"></div>
-  </div>
-  <p class="hint" style="margin:10px auto;max-width:1080px">
-    点选头图/背景图可替换；悬停导航项可增删改；拖动卡片排序（跨入置顶区即置顶）；
-    双击卡片编辑；把图片拖到卡片右侧设为预览图；把 Markdown 或文件夹拖到卡片区/清单目录可导入。
-    Ctrl+S 保存当前编辑。所有修改写入本地文件，可撤销/重做。
-  </p>
-</div>
-
-<!-- ============ files tab ============ -->
-<div class="layout" id="tab-files">
-  <div class="img-layout">
-    <div class="panel">
-      <h2>目录</h2>
-      <div class="folders" id="folder-tree"></div>
-    </div>
-    <div class="panel">
-      <h2 id="current-dir">文件</h2>
-      <div class="dropzone" id="dropzone">
-        <strong>把图片 / Markdown / 文件夹拖到这里</strong>（多选、多层目录均可）<br>
-        <span class="hint">Markdown 会保留目录结构导入；引用的图片资源会一并解析。</span>
-        <input type="file" id="file-input" multiple accept="image/*,.md,text/markdown">
-      </div>
-      <div class="grid" id="image-grid"></div>
-      <div class="docs" id="docs-list"></div>
-    </div>
-    <div class="panel">
-      <h2>图片编辑器</h2>
-      <div class="editor" id="editor" hidden>
-        <div class="canvas-box" id="canvas-box">
-          <canvas id="editor-canvas"></canvas>
-          <div class="crop-rect" id="crop-rect"></div>
-        </div>
-        <div class="tools">
-          <button class="tool-btn is-active" data-tool="crop" type="button">裁剪</button>
-          <button class="tool-btn" data-tool="text" type="button">✎ 文字</button>
-          <button class="tool-btn" data-tool="brush" type="button">🖌 画笔</button>
-          <span class="swatches" id="swatches"></span>
-          <select id="anno-size" title="字号/画笔粗细">
-            <option value="8">8</option><option value="14" selected>14</option>
-            <option value="22">22</option><option value="32">32</option>
-          </select>
-          <select id="anno-font" title="字体">
-            <option>Consolas</option><option>SimHei</option><option>KaiTi</option>
-            <option>Microsoft YaHei</option><option>serif</option>
-          </select>
-          <button class="tool-btn" id="anno-clear" type="button">清除批注</button>
-        </div>
-        <div class="controls">
-          <div class="row"><label>缩放</label><input type="range" id="zoom" min="20" max="400" value="100"><span id="zoom-label">100%</span></div>
-          <div class="row"><label>输出倍率</label>
-            <select id="out-scale"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="3">3×</option></select>
-            <span id="info-size"></span>
-          </div>
-          <div class="actions">
-            <button class="btn small" id="btn-crop">保存裁剪</button>
-            <button class="btn small" id="btn-scale">缩放保存</button>
-            <button class="btn small" id="btn-rotate">旋转90°</button>
-            <button class="btn small" id="btn-saveas">另存为</button>
-            <button class="btn small" id="btn-replace">替换图片</button>
-            <button class="btn small" id="btn-delete">删除</button>
-          </div>
-          <div class="snippet"><code id="snippet-wiki"></code><button class="btn small" data-copy="snippet-wiki">复制</button></div>
-          <div class="snippet"><code id="snippet-md"></code><button class="btn small" data-copy="snippet-md">复制</button></div>
-          <p class="hint">裁剪拖拽选框；文字/画笔工具会叠加在导出结果上（注意：旋转会先合并批注）。</p>
-        </div>
-      </div>
-      <div class="empty" id="editor-empty">← 选择一张图片开始编辑</div>
-    </div>
-  </div>
-</div>
-
-<!-- ============ config tab ============ -->
-<div class="layout" id="tab-config">
-  <div class="cfg-grid" id="cfg-grid"></div>
-  <div style="margin-top:16px;display:flex;gap:10px;align-items:center">
-    <button class="btn" id="cfg-save">保存配置</button>
-    <button class="btn" id="cfg-reset">恢复默认</button>
-    <span class="hint">保存写入 config.json（Ctrl+S）；恢复默认将把配置重置为框架默认值，可撤销</span>
-  </div>
-  <div class="cfg-grid" style="margin-top:16px">
-    <div class="cfg-panel">
-      <h3>发布到 GitHub</h3>
-      <div class="body">
-        <div class="cfg-row"><label>仓库</label><input type="text" id="pub-repo" placeholder="owner/repo"></div>
-        <div class="cfg-row"><label>分支</label><input type="text" id="pub-branch" placeholder="main"></div>
-        <div class="cfg-row"><label>令牌</label><input type="password" id="pub-token" placeholder="fine-grained PAT（仅本地保存，不提交）"></div>
-        <div class="cfg-row"><label>提交信息</label><input type="text" id="pub-message" placeholder="留空则自动生成"></div>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <button class="btn small" id="pub-save">保存发布配置</button>
-          <button class="btn" id="pub-go">发布到 GitHub</button>
-          <span class="hint" id="pub-status"></span>
-        </div>
-        <p class="hint">令牌只写入本地 gitignore 的 .publish-token；发布流程为 构建 → git add/commit → push，不含任何删除操作。
-          最小权限：Contents: Read and write（Metadata: Read 为强制项）。</p>
-      </div>
-      <div class="path" id="pub-output" style="white-space:pre-wrap;max-height:180px;overflow:auto"></div>
-    </div>
-  </div>
-</div>
-
-<input type="file" id="replace-input" accept="image/*" hidden>
-<div class="toast" id="toast"></div>
-
-<!-- change drawer -->
-<div class="drawer-mask" id="drawer-mask"></div>
-<div class="drawer" id="drawer">
-  <h2>变更记录 <span id="log-count" style="float:right;margin-left:auto"></span>
-    <button class="drawer-close" id="drawer-close" type="button">×</button></h2>
-  <div class="log" id="log-list"></div>
-</div>
-
-<!-- card editor modal -->
-<div class="modal-mask" id="modal">
-  <div class="modal">
-    <h3 id="modal-title">编辑文章</h3>
-    <div class="body">
-      <div class="field"><label>标题</label><input type="text" id="m-title"></div>
-      <div class="field"><label>预览（Markdown，留空则自动提取）</label><textarea id="m-preview" rows="3"></textarea></div>
-      <div class="field"><label>标签（逗号分隔）</label><input type="text" id="m-tags"></div>
-      <div class="checks">
-        <label><input type="checkbox" id="m-pin"> 置顶</label>
-        <label><input type="checkbox" id="m-highlight"> 高亮（黄色描边）</label>
-        <label><input type="checkbox" id="m-hidden"> 隐藏（不发布，不出现在站点）</label>
-        <label><input type="checkbox" id="m-feature"> 全局封面（卡片整卡显示封面并调浅；文章顶部显示原图）</label>
-      </div>
-      <div class="field">
-        <label>预览图（拖入卡片右侧图片也可设置）</label>
-        <div style="display:flex;gap:8px">
-          <input type="text" id="m-image" placeholder="assets/xxx.png">
-          <button class="btn small" id="m-img-upload">上传</button>
-          <button class="btn small ghost" id="m-img-clear">清除</button>
-        </div>
-        <input type="file" id="m-img-file" accept="image/*" hidden>
-        <div class="img-pick" id="m-img-pick"></div>
-      </div>
-      <div class="field">
-        <label>全文（Markdown）</label>
-        <textarea id="m-source" rows="12" style="font-family:var(--mono);font-size:12px"></textarea>
-      </div>
-    </div>
-    <div class="actions">
-      <button class="btn ghost" id="m-cancel">取消</button>
-      <button class="btn" id="m-save">保存</button>
-    </div>
-  </div>
-</div>
-
-<!-- markdown import modal -->
-<div class="modal-mask" id="import-modal">
-  <div class="modal">
-    <h3 id="import-title">导入 Markdown</h3>
-    <div class="body" id="import-body"></div>
-    <div class="actions">
-      <button class="btn ghost" id="import-cancel">取消</button>
-      <button class="btn" id="import-confirm">确认导入</button>
-    </div>
-  </div>
-</div>
-
-<!-- text annotation modal -->
-<div class="modal-mask" id="text-modal">
-  <div class="modal" style="width:420px">
-    <h3>添加文字</h3>
-    <div class="body">
-      <div class="field"><label>文字内容</label><input type="text" id="t-text" placeholder="写点什么…"></div>
-    </div>
-    <div class="actions">
-      <button class="btn ghost" id="t-cancel">取消</button>
-      <button class="btn" id="t-ok">确定</button>
-    </div>
-  </div>
-</div>
-
-<script>
 const $ = s => document.querySelector(s);
 let state = { config: {}, nav: [], posts: [], brand: {}, log: [] };
 let editingRel = null;
@@ -1489,9 +1035,11 @@ $("#pub-save").addEventListener("click", async () => {
     toast("发布配置已保存", d.files);
   } catch (e) { toast(e.message); }
 });
-$("#pub-go").addEventListener("click", async () => {
+async function executePublishPush() {
   const btn = $("#pub-go");
+  const cbtn = $("#pub-confirm");
   btn.disabled = true;
+  cbtn.disabled = true;
   $("#pub-status").textContent = "发布中…（构建 + 提交 + 推送）";
   $("#pub-output").textContent = "";
   try {
@@ -1506,9 +1054,50 @@ $("#pub-go").addEventListener("click", async () => {
   } catch (e) {
     $("#pub-status").textContent = "发布失败";
     toast(e.message);
+  } finally {
+    $("#pub-modal").classList.remove("open");
+    btn.disabled = false;
+    cbtn.disabled = false;
   }
-  btn.disabled = false;
+}
+
+function renderDiffLines(text) {
+  if (!text || !text.trim()) return '<span class="pub-diff-line">（无可显示的文本 Diff）</span>';
+  return text.split("\n").map(line => {
+    const cls = line.startsWith("+") && !line.startsWith("+++") ? "pub-diff-add"
+      : line.startsWith("-") && !line.startsWith("---") ? "pub-diff-del"
+      : line.startsWith("@@") || line.startsWith("diff ") ? "pub-diff-hunk" : "";
+    return '<span class="pub-diff-line ' + cls + '">' + esc(line || " ") + '</span>';
+  }).join("");
+}
+
+$("#pub-go").addEventListener("click", async () => {
+  const btn = $("#pub-go");
+  btn.disabled = true;
+  $("#pub-status").textContent = "正在生成待发布清单与 Diff…";
+  try {
+    const pv = await api("/api/publish/preview");
+    const files = pv.files || [];
+    $("#pub-preview-summary").textContent = pv.summary || `待推送 ${files.length} 个变更项（二次确认后提交推送）`;
+    $("#pub-preview-files").innerHTML = files.length
+      ? files.map(f => '<div class="pub-file-item"><b>[' + esc(f.status || "M") + ']</b> <span>' + esc(f.path || "") + '</span></div>').join("")
+      : '<div>工作区无待提交源码改动（构建结果仍将按配置同步）。</div>';
+    $("#pub-preview-diff").innerHTML = renderDiffLines(pv.diff || "");
+    $("#pub-confirm").disabled = false;
+    $("#pub-modal").classList.add("open");
+    $("#pub-status").textContent = "请核对清单并二次确认";
+  } catch (e) {
+    toast("生成 Diff 预览失败: " + e.message);
+    $("#pub-status").textContent = "预览失败";
+  } finally {
+    btn.disabled = false;
+  }
 });
+$("#pub-cancel").addEventListener("click", () => {
+  $("#pub-modal").classList.remove("open");
+  $("#pub-status").textContent = "已取消发布";
+});
+$("#pub-confirm").addEventListener("click", executePublishPush);
 document.addEventListener("click", async e => {
   if (e.target.id === "restore-logo") {
     if (!confirm("恢复默认小恐龙头图？（删除自定义头图）")) return;
@@ -2004,6 +1593,3 @@ window.addEventListener("resize", () => draw());
 
 refresh().catch(e => toast(e.message));
 loadTree().catch(e => toast(e.message));
-</script>
-</body>
-</html>

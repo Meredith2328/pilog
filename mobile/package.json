@@ -1,8 +1,8 @@
 {
   "name": "pilog-write-android",
   "private": true,
-  "version": "0.5.0",
-  "description": "Capacitor Android shell around pilog's tools/write.html",
+  "version": "0.6.0",
+  "description": "Capacitor Android shell around pilog's apps/write/ (Scheme A + Unified Connectors)",
   "scripts": {
     "web": "node scripts/build-web.mjs",
     "sync": "node scripts/build-web.mjs && cap sync android",

@@ -41,7 +41,7 @@ TMP = ROOT / ".write_drafts_tmp"
 
 from util import block_external  # noqa: E402
 
-import serve  # noqa: E402
+from generator import server as serve  # noqa: E402
 
 PORT = 8291
 srv = serve.ThreadingHTTPServer(("127.0.0.1", PORT), serve.Handler)
@@ -592,12 +592,14 @@ def dom_contract_checks(b):
     check("#d-menu opens #d-menu-pop and syncs aria-expanded",
           menu_state(pg) == {"hidden": False, "expanded": "true"}, repr(menu_state(pg)))
     items = menu_items(pg)
-    check("menu has 编辑线上文章 / 图片库 / 查看归档文章 / 更多设置",
-          len(items) == 4
-          and items[0]["open"] == "remote" and "编辑线上文章" in items[0]["text"]
-          and items[1]["id"] == "d-images" and "图片库" in items[1]["text"]
-          and items[2]["id"] == "d-archived" and "查看归档文章" in items[2]["text"]
-          and items[3]["open"] == "more" and "更多设置" in items[3]["text"], repr(items))
+    check("menu has 从连接器打开 / 导入 .md / 待发清单 / 图片库 / 归档 / 设置",
+          len(items) == 6
+          and items[0]["open"] == "remote" and "从连接器打开" in items[0]["text"]
+          and items[1]["id"] == "btn-import" and "导入 .md" in items[1]["text"]
+          and items[2]["id"] == "d-pub-queue" and "待发清单" in items[2]["text"]
+          and items[3]["id"] == "d-images" and "图片库" in items[3]["text"]
+          and items[4]["id"] == "d-archived" and "查看归档文章" in items[4]["text"]
+          and items[5]["open"] == "more" and "设置" in items[5]["text"], repr(items))
     pg.click("#sh-drafts-t")
     pg.wait_for_timeout(80)
     check("clicking outside closes the menu",
@@ -609,24 +611,23 @@ def dom_contract_checks(b):
           menu_state(pg) == {"hidden": True, "expanded": "false"}, repr(menu_state(pg)))
 
     open_more(pg)
-    check("更多设置 opens from the ⋯ menu and closes it",
+    check("设置 opens from the ⋯ menu and closes it",
           pg.locator("#sheet-more.is-open").count() == 1
           and menu_state(pg) == {"hidden": True, "expanded": "false"},
           repr(menu_state(pg)))
-    check("#sheet-more is titled 更多设置", pg.inner_text("#sh-more-t").strip() == "更多设置",
+    check("#sheet-more is titled 设置", pg.inner_text("#sh-more-t").strip() == "设置",
           pg.inner_text("#sh-more-t"))
     more_rows = pg.evaluate("""() => ({
       total: document.querySelectorAll('#sheet-more .mrow').length,
-      import: !!document.querySelector('#sheet-more .mrow#btn-import'),
-      token: !!document.querySelector('#sheet-more .mrow[data-open=token] #more-tok'),
+      connectors: !!document.querySelector('#sheet-more .mrow[data-open=connectors] #more-conn-s'),
       theme: !!document.querySelector('#sheet-more .mrow#btn-theme #more-theme'),
       help: !!document.querySelector('#sheet-more .mrow[data-open=help]'),
     })""")
-    check("更多设置 rows: 导入 .md / 令牌 / 外观 / 使用说明",
-          more_rows == {"total": 4, "import": True, "token": True,
+    check("设置 rows: 连接器 / 外观 / 手势与使用说明",
+          more_rows == {"total": 3, "connectors": True,
                         "theme": True, "help": True}, repr(more_rows))
-    check("#more-tok shows the token status", pg.inner_text("#more-tok").strip() == "未设置",
-          pg.inner_text("#more-tok"))
+    check("#more-conn-s shows 未配置 initially", pg.inner_text("#more-conn-s").strip() == "未配置",
+          pg.inner_text("#more-conn-s"))
     check("#more-theme shows the light theme", pg.inner_text("#more-theme").strip() == "浅色",
           pg.inner_text("#more-theme"))
     order = pg.evaluate("""() => {
@@ -649,18 +650,17 @@ def dom_contract_checks(b):
     check("theme toggles back to 浅色", pg.inner_text("#more-theme").strip() == "浅色")
     pg.click("#sheet-more [data-open=help]")
     pg.wait_for_function("document.querySelector('#sheet-help').classList.contains('is-open')")
-    check("使用说明 opens from 更多设置", pg.locator("#sheet-help.is-open").count() == 1)
+    check("使用说明 opens from 设置", pg.locator("#sheet-help.is-open").count() == 1)
 
-    # #more-tok reflects the stored token status (presence only; the token and
-    # publish flows are covered end-to-end by tests/test_write.py).
+    # #more-conn-s reflects the stored token status
     pg.evaluate(
         "localStorage.setItem('pilog.write.ghToken', 'github_pat_FAKE0000TEST0000ONLY0000xyzw')")
     pg.reload(wait_until="domcontentloaded")
     pg.wait_for_function("!!window.__pilogWrite")
     open_drafts(pg)
     open_more(pg)
-    check("#more-tok reflects a stored token", pg.inner_text("#more-tok").strip() == "已设置",
-          pg.inner_text("#more-tok"))
+    check("#more-conn-s reflects a stored token", "博客 PR" in pg.inner_text("#more-conn-s"),
+          pg.inner_text("#more-conn-s"))
     no_errors("dom", errs)
     ctx.close()
 

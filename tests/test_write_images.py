@@ -27,7 +27,7 @@ IMG = TMP / "img"
 
 from util import block_external  # noqa: E402
 
-import serve  # noqa: E402
+from generator import server as serve  # noqa: E402
 
 PORT = 8292
 srv = serve.ThreadingHTTPServer(("127.0.0.1", PORT), serve.Handler)
@@ -292,12 +292,14 @@ def entry_checks(b):
     items = pg.evaluate("""() => Array.from(document.querySelectorAll('#d-menu-pop button')).map(function (b) {
       return { id: b.id, open: b.dataset.open || '', text: b.textContent.trim() };
     })""")
-    check("drafts ⋯ menu now has 4 items with 图片库 in second place",
-          len(items) == 4
-          and items[0]["open"] == "remote" and "编辑线上文章" in items[0]["text"]
-          and items[1]["id"] == "d-images" and "图片库" in items[1]["text"]
-          and items[2]["id"] == "d-archived"
-          and items[3]["open"] == "more", repr(items))
+    check("drafts ⋯ menu has 6 items with 图片库",
+          len(items) == 6
+          and items[0]["open"] == "remote" and "从连接器打开" in items[0]["text"]
+          and items[1]["id"] == "btn-import"
+          and items[2]["id"] == "d-pub-queue"
+          and items[3]["id"] == "d-images" and "图片库" in items[3]["text"]
+          and items[4]["id"] == "d-archived"
+          and items[5]["open"] == "more", repr(items))
     pg.click("#d-menu-pop #d-images")
     wait_js(pg, "document.querySelector('#sheet-images').classList.contains('is-open')")
     check("mobile: ⋯ → 图片库 opens #sheet-images and closes the drafts sheet",
@@ -699,6 +701,9 @@ def publish_checks(b):
           and plan["assets"][0]["name"] == name, repr(plan))
     pg.click(".cta")
     wait_js(pg, "document.querySelector('#sheet-export').classList.contains('is-open')")
+    pg.click("#deliver-cur-stage")
+    pg.click("#btn-open-publish")
+    wait_js(pg, "document.querySelector('#sheet-publish').classList.contains('is-open')")
     wait_js(pg, "!document.querySelector('#btn-publish').disabled")
     pg.click("#btn-publish")
     wait_js(pg, "!!document.querySelector('#pub-out .pub-box.is-ok')", 20000)
@@ -737,6 +742,9 @@ def publish_checks(b):
     }""")
     pg.click(".cta")
     wait_js(pg, "document.querySelector('#sheet-export').classList.contains('is-open')")
+    pg.click("#deliver-cur-stage")
+    pg.click("#btn-open-publish")
+    wait_js(pg, "document.querySelector('#sheet-publish').classList.contains('is-open')")
     wait_js(pg, "!document.querySelector('#btn-publish').disabled")
     pg.click("#btn-publish")
     wait_js(pg, "!!document.querySelector('#pub-out .pub-box.is-ok')", 20000)
@@ -785,6 +793,9 @@ def publish_checks(b):
           seeded["len"] > 100, repr(seeded))
     pg.click(".cta")
     wait_js(pg, "document.querySelector('#sheet-export').classList.contains('is-open')")
+    pg.click("#deliver-cur-stage")
+    pg.click("#btn-open-publish")
+    wait_js(pg, "document.querySelector('#sheet-publish').classList.contains('is-open')")
     wait_js(pg, "!document.querySelector('#btn-publish').disabled")
     pg.click("#btn-publish")
     wait_js(pg, "!!document.querySelector('#pub-out .pub-box.is-ok')", 20000)

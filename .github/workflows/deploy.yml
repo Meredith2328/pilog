@@ -7,10 +7,10 @@ on:
     branches: [pilog]
     paths:
       - 'blogs/**'
+      - 'apps/**'
       - 'generator/**'
       - 'dino/**'
-      - 'tools/write.html'
-      - 'build.py'
+      - 'pilog.py'
       - 'config.json'
       - 'requirements.txt'
       - '.github/workflows/deploy.yml'
@@ -39,7 +39,7 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Build site
-        run: python build.py
+        run: python pilog.py build
 
       - name: Publish to deploy repo
         env:

@@ -115,12 +115,12 @@
 <script src="{{ root }}js/giscus.js" defer></script>
 {% endif %}
 {% if 'algoviz' in post.html %}
-<link rel="stylesheet" href="{{ root }}algoviz-player/algoviz.css">
-<script src="{{ root }}algoviz-player/algoviz.js" defer
-        onload="AlgoViz.mountAll(document, {base: '{{ root }}algoviz-player/'})"></script>
+<link rel="stylesheet" href="{{ root }}plugins/algoviz-player/algoviz.css">
+<script src="{{ root }}plugins/algoviz-player/algoviz.js" defer
+        onload="AlgoViz.mountAll(document, {base: '{{ root }}plugins/algoviz-player/'})"></script>
 {% endif %}
 {% if 'archviz' in post.html %}
-<link rel="stylesheet" href="{{ root }}archviz/archviz.css">
-<script src="{{ root }}archviz/archviz.js" defer></script>
+<link rel="stylesheet" href="{{ root }}plugins/archviz/archviz.css">
+<script src="{{ root }}plugins/archviz/archviz.js" defer></script>
 {% endif %}
 {% endblock %}

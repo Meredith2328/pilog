@@ -4,7 +4,7 @@ on:
   push:
     paths:
       - 'mobile/**'
-      - 'tools/write.html'
+      - 'apps/write/**'
       - 'generator/static/css/fonts.css'
       - 'generator/static/fonts/**'
       - '.github/workflows/android-apk.yml'

@@ -24,7 +24,7 @@ class QuietHandler(SimpleHTTPRequestHandler):
 def main() -> None:
     site = ROOT / "site"
     if not (site / "index.html").exists():
-        print("build first: python build.py")
+        print("build first: python pilog.py build")
         sys.exit(1)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 

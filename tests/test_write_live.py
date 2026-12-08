@@ -21,7 +21,7 @@ def current_path(page):
 
 
 def export_note(page, expected_name, text):
-    page.locator('[data-open="export"]').click()
+    page.locator('#btn-deliver').click()
     with page.expect_download() as event:
         page.locator('#btn-download').click()
     download = event.value
@@ -114,7 +114,8 @@ def main():
                 print('通过：导入稿件保留文件名，新稿件使用独立编号。')
 
                 page.locator('#btn-drafts').click()
-                page.locator('#sheet-drafts [data-open="remote"]').click()
+                page.locator('#d-menu').click()
+                page.locator('#d-menu-pop [data-open="remote"]').click()
                 expect(page.locator('#pk select').first).to_be_enabled(timeout=60000)
                 page.locator('#pk select').nth(0).select_option('d:toy')
                 page.screenshot(path=str(OUT / 'picker.png'), full_page=True)

@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def load_config() -> dict:
@@ -23,6 +23,48 @@ def git(args: list[str], cwd: Path = ROOT, env: dict | None = None) -> subproces
         ["git", *args], cwd=cwd, env=env,
         capture_output=True, text=True, encoding="utf-8", check=True,
     )
+
+
+def preview_publish_diff(build: bool = True) -> dict:
+    """Build static site and collect workspace git status + unified diff for confirmation."""
+    if build:
+        from generator.build import build_site
+
+        build_site(ROOT / "config.json")
+
+    files = []
+    diff_text = ""
+    try:
+        st = git(["status", "--porcelain", "--", "blogs/", "config.json"]).stdout
+        for line in st.splitlines():
+            if not line.strip():
+                continue
+            files.append({"status": line[:2].strip() or "M", "path": line[3:].strip()})
+        d = git(["diff", "--no-color", "--", "blogs/", "config.json"]).stdout
+        untracked = [
+            f for f in files if f["status"] in ("??", "A")
+        ]
+        parts = [d] if d else []
+        for uf in untracked[:10]:
+            p = ROOT / uf["path"]
+            if p.is_file() and p.suffix.lower() in (".md", ".json", ".txt"):
+                txt = p.read_text(encoding="utf-8", errors="replace").splitlines()
+                head = "\n".join("+" + ln for ln in txt[:40])
+                more = f"\n... (+{len(txt) - 40} lines)" if len(txt) > 40 else ""
+                parts.append(f"diff --git a/{uf['path']} b/{uf['path']}\n--- /dev/null\n+++ b/{uf['path']}\n@@ -0,0 +1,{len(txt)} @@\n{head}{more}")
+        diff_text = "\n\n".join(parts)
+    except Exception:
+        diff_text = ""
+
+    cfg = load_config()
+    pub = cfg.get("publish", {})
+    repo = str(pub.get("repo", "")).strip()
+    branch = str(pub.get("branch", "main")).strip() or "main"
+    summary = (
+        f"构建完成，准备同步至 {repo}@{branch}；"
+        + (f"检测到 {len(files)} 个待提交内容/配置改动，请二次确认：" if files else "源码区无未提交改动，将同步最新构建产物 docs/：")
+    )
+    return {"ok": True, "repo": repo, "branch": branch, "files": files, "diff": diff_text, "summary": summary}
 
 
 def publish_directory(site: Path, repository: str, branch: str, message: str, token: str = "") -> bool:
@@ -77,7 +119,7 @@ def run_publish(message: str | None = None, build: bool = True) -> dict:
     if not token:
         return {"ok": False, "error": f"请在 {token_file} 或 PILOG_TOKEN 环境变量中配置令牌"}
     if build:
-        from build import build_site
+        from generator.build import build_site
 
         build_site(ROOT / "config.json")
     site = ROOT / cfg.get("site", {}).get("out_dir", "docs")
