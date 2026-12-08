@@ -20,14 +20,15 @@
 
   var PFX = "pilog.write.";
   var TOKEN = PFX + "ghToken";
+  var CLOUD_TOKEN = PFX + "cloudToken";
   var APP = "pilog.app.";
   var SPACE = APP + "space";
   var MIRROR_ROOT = "pilog";
   var VAULT_FILE = "vault/vault.json";
   var KDF_ITER = 310000;
   var AUTOLOCK_MS = 60 * 1000;
-  /* piwiki has no public repo yet; publishing stays disabled until this is filled in. */
-  var PIWIKI = { repo: "", base: "main", dir: "" };
+  /* pinotes hub replaces legacy piwiki stub via sync sheet. */
+  var PIWIKI = { repo: "pinotes-hub", base: "main", dir: "" };
 
   var S = Storage.prototype, rawGet = S.getItem, rawSet = S.setItem, rawDel = S.removeItem;
   var LS = window.localStorage, SS = window.sessionStorage;
@@ -39,22 +40,26 @@
   if (space === "vault") document.documentElement.classList.add("is-vault", "is-locked");
   var vaultMem = null;
   var tokenLocal = "";
+  var cloudTokenLocal = "";
 
   function routed(k) { return typeof k === "string" && k.indexOf(PFX) === 0; }
   S.getItem = function (k) {
     if (this === LS && k === TOKEN) return tokenLocal || null;
+    if (this === LS && k === CLOUD_TOKEN) return cloudTokenLocal || null;
     if (this === LS && vaultMem && routed(k)) return vaultMem.has(k) ? vaultMem.get(k) : null;
     return rawGet.call(this, k);
   };
   S.setItem = function (k, v) {
     v = String(v);
     if (this === LS && k === TOKEN) { tokenLocal = v; secureSet(TOKEN, v); return; }
+    if (this === LS && k === CLOUD_TOKEN) { cloudTokenLocal = v; secureSet(CLOUD_TOKEN, v); return; }
     if (this === LS && vaultMem && routed(k)) { vaultMem.set(k, v); vaultDirty(); return; }
     rawSet.call(this, k, v);
     if (this === LS && space === "notes") noteChanged(k, v);
   };
   S.removeItem = function (k) {
     if (this === LS && k === TOKEN) { tokenLocal = ""; secureSet(TOKEN, ""); return; }
+    if (this === LS && k === CLOUD_TOKEN) { cloudTokenLocal = ""; secureSet(CLOUD_TOKEN, ""); return; }
     if (this === LS && vaultMem && routed(k)) { vaultMem.delete(k); vaultDirty(); return; }
     rawDel.call(this, k);
     if (this === LS && space === "notes") noteChanged(k, null);
@@ -109,9 +114,15 @@
     });
   }
   function loadToken() {
-    var legacy = lget(TOKEN);
-    if (legacy) { ldel(TOKEN); tokenLocal = legacy; return secureSet(TOKEN, legacy); }
-    return secureGet(TOKEN).then(function (v) { if (!tokenLocal) tokenLocal = v; });
+    function one(k, setLocal) {
+      var legacy = lget(k);
+      if (legacy) { ldel(k); setLocal(legacy); return secureSet(k, legacy); }
+      return secureGet(k).then(function (v) { setLocal(v || ""); });
+    }
+    return Promise.all([
+      one(TOKEN, function (v) { if (!tokenLocal) tokenLocal = v; }),
+      one(CLOUD_TOKEN, function (v) { if (!cloudTokenLocal) cloudTokenLocal = v; })
+    ]);
   }
 
   /* ================= notes space: mirror drafts as .md files ================= */
@@ -442,12 +453,13 @@
   function injectPiwiki() {
     var out = $("#pub-out");
     if (!out) return;
-    var ready = !!PIWIKI.repo;
-    out.parentNode.insertBefore(el('<div><div class="sub">发布到 PIWIKI</div>' +
-      '<button class="pbtn soon block" type="button" id="app-piwiki" disabled><span>推送到 piwiki<br><small>' +
-      (ready ? esc(PIWIKI.repo) : "未配置 · piwiki 仓库尚未建立") + '</small></span><span class="badge">SOON</span></button>' +
-      '<p class="note">预留目标：等 piwiki 仓库建好后，在 <code>mobile/web/native.js</code> 的 <code>PIWIKI</code> 里填仓库名再启用。</p></div>'),
-    out.nextSibling);
+    var wrap = el('<div><div class="sub">PINOTES / 知识库多端同步</div>' +
+      '<button class="pbtn primary block" type="button" id="app-piwiki"><span>打开多端同步（Obsidian / 云端 Hub）<br><small>统一 Vault 双向同步 · Keystore 加密存令牌</small></span><span class="badge">SYNC</span></button>' +
+      '<p class="note">支持同步至云服务器 <code>pinotes-hub</code> 或独立 GitHub 笔记库，与桌面端 Obsidian 及 Web 视图共用同一份 Markdown。</p></div>');
+    out.parentNode.insertBefore(wrap, out.nextSibling);
+    $("#app-piwiki").addEventListener("click", function () {
+      if (api() && typeof api().showSheet === "function") api().showSheet("sync");
+    });
   }
   function injectHelp() {
     var help = $("#sheet-help .sheet-b");
@@ -459,10 +471,10 @@
       "<li><b>稿件就是 .md 文件</b><p>普通稿件随写随存，同时同步到 <code>Documents/pilog/posts/分类/文件名.md</code>，带 pilog 的 front matter。在「信息」里改分类或文件名就是重命名；在「稿件 → ⋯ → 查看归档文章」里删除会一并删掉文件。</p></li>" +
       "<li><b>滑动与整理稿件</b><p>「信息 / 写作 / 预览」之间左右滑动切换，输入中、键盘弹出时不会误触；在面板标题栏向下滑可以关闭面板。稿件面板顶部一行是「新建」、排序、搜索框和 ⋯：搜索框默认只搜标题，输入框内部最右端的「全文」按钮点亮后会同时搜正文（以及标签和目录），命中的正文段落会显示在条目里并高亮关键词，多个关键词用空格分隔；⋯ 里是「编辑线上文章」「查看归档文章」「更多设置」。每行行尾是「置顶 / 归档」；进归档列表后行尾变成「恢复 / 删除」，删除要点两次确认，右上角「←」返回全部稿件。手动排序时长按稿件行拖动调整顺序。</p></li>" +
       "<li><b>插入图片</b><p>写作页格式栏最右边的图片图标，或「稿件 → ⋯ → 图片库」打开图片面板：可以拍照、从相册选择，或直接粘贴 / 拖入；选中图片后能裁剪、旋转、翻转和压缩，点「插入正文」会在光标处写入 <code>![[图片名]]</code>，点「设为预览图」会把首页卡片图指向它。图片存在本机图片库，App 会把它们镜像到 <code>Documents/pilog/assets/</code>；发布 PR 时会自动上传到 <code>blogs/assets/</code>。私密库里的稿件不支持图片。</p></li>" +
-      "<li><b>更多设置</b><p>「稿件 → ⋯ → 更多设置」里有「导入 .md」「GitHub 令牌」「外观」「私密库」和「使用说明」。</p></li>" +
+      "<li><b>更多设置</b><p>「稿件 → ⋯ → 更多设置」里有「导入 .md」「GitHub 令牌」「外观」「私密库」「多端同步」和「使用说明」。</p></li>" +
       "<li><b>私密库</b><p>「更多设置 → 私密库」，第一次设置密码。内容只以加密形式存在 App 私有目录，不生成 .md 文件；右上角锁形按钮立即上锁，离开 App 1 分钟也会自动上锁。解锁后可开启指纹解锁、修改密码，或把普通稿件移入。</p></li>" +
       "<li><b>更多设置 → GitHub 令牌</b><p>粘贴只授权 <code>Meredith2328/pilog</code> 的 fine-grained token（Contents 与 Pull requests 读写），令牌由 Android Keystore 加密保存。之后「导出 → 发布（开 PR）」会新建 <code>write/日期-文件名</code> 分支并开 PR 到 <code>pilog</code>，在 GitHub 上审阅后手动合并。</p></li>" +
-      "<li><b>导出与电脑同步</b><p>「导出 → 分享 / 导出 .md」走系统分享。USB 连电脑，把 <code>Documents/pilog/posts/</code> 拷进仓库的 <code>blogs/posts/</code> 即可。</p></li>" +
+      "<li><b>多端同步与导出</b><p>在「更多设置 → 多端同步」或导出页配置云端 Hub / GitHub 笔记库，即可与桌面 Obsidian 及 Web 视图双向同步同一份 Markdown（令牌同样走 Keystore 加密）；也可通过「导出 → 分享 / 导出 .md」或 USB 拷贝 <code>Documents/pilog/posts/</code>。</p></li>" +
       "</ol>");
     if (web) web.replaceWith(ol); else help.insertBefore(ol, help.firstChild);
   }

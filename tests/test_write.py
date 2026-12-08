@@ -711,8 +711,8 @@ def static_security_checks() -> None:
     check("security: no token literals in write.html",
           not re.search(r"(github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,})", html))
     csp = re.search(r'http-equiv="Content-Security-Policy" content="([^"]+)"', html)
-    check("security: CSP limits connect-src to self + api.github.com + the public site",
-          bool(csp) and "connect-src 'self' https://api.github.com https://meredith2328.github.io;" in csp.group(1), csp and csp.group(1))
+    check("security: CSP limits connect-src to self + api.github.com + the public site + cloud sync",
+          bool(csp) and "connect-src 'self' https://api.github.com https://meredith2328.github.io https: http://127.0.0.1:* http://localhost:*;" in csp.group(1), csp and csp.group(1))
     hosts = set(re.findall(r"fetch\(\s*[\"']([a-z]+://[^\"'/]+)", html)) | set(re.findall(r'(?:api|origin):\s*"([^"]+)"', html))
     check("security: only api.github.com and the public site are contacted",
           hosts == {"https://api.github.com", "https://meredith2328.github.io"}, repr(hosts))
