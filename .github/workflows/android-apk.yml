@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -53,9 +53,39 @@ jobs:
       - name: Verify APK signature
         run: '"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs mobile/android/app/build/outputs/apk/release/app-release.apk'
 
+      - name: Prepare versioned APK
+        id: meta
+        run: |
+          VER=$(node -p "require('./mobile/package.json').version")
+          ASSET="pilog-write-${VER}.apk"
+          cp mobile/android/app/build/outputs/apk/release/app-release.apk "${ASSET}"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=write-v${VER}" >> "$GITHUB_OUTPUT"
+          echo "asset=${ASSET}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/upload-artifact@v7
         with:
           name: pilog-write-apk
-          path: mobile/android/app/build/outputs/apk/release/app-release.apk
+          path: |
+            mobile/android/app/build/outputs/apk/release/app-release.apk
+            ${{ steps.meta.outputs.asset }}
           if-no-files-found: error
           retention-days: 90
+
+      - name: Sync GitHub Release
+        if: github.ref == 'refs/heads/pilog'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VER: ${{ steps.meta.outputs.version }}
+          ASSET: ${{ steps.meta.outputs.asset }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+          else
+            gh release create "$TAG" "$ASSET" \
+              --target "$GITHUB_SHA" \
+              --title "pilog write ${VER}（Android APK）" \
+              --notes "由 GitHub Actions 自动签名构建的 pilog write v${VER} Android APK，可直接覆盖升级。" \
+              --latest
+          fi

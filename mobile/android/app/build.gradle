@@ -23,8 +23,8 @@ android {
         applicationId "io.github.meredith2328.pilogwrite"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 12
-        versionName "0.6.0"
+        versionCode 13
+        versionName "0.6.1"
         // UI copy is Chinese; drop the ~80 AppCompat translations nobody sees
         androidResources.localeFilters += ["en", "zh"]
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
