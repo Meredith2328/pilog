@@ -538,8 +538,8 @@ def live_edit_checks(b, base_url: str) -> None:
     first = gh(pg, "S.calls")
     check("live: without token reads anonymously; refused → asks for a token",
           "需要令牌" in pg.inner_text("#rm-out") and "速率限制" in pg.inner_text("#rm-out")
-          and [(c["path"], c["auth"], c["credentials"]) for c in first] == [(f"{REPO}/contents/{LIVE_PATH}", "", "omit")]
-          and pg.input_value("#rm-in") == LIVE_PATH, repr((pg.inner_text("#rm-out"), first)))
+          and [(c["path"], c["auth"], c["credentials"]) for c in first] == [(f"{REPO}/contents/{LIVE_PATH}", "", "omit")],
+          repr((pg.inner_text("#rm-out"), first)))
     check("live: ?path= is dropped from the address bar", "path=" not in pg.url, pg.url)
     pg.evaluate("sessionStorage.removeItem('__ghfail'); window.__gh.fail = []; window.__gh.calls = []")
     pg.click("#rm-out [data-rm=token]")
@@ -556,8 +556,33 @@ def live_edit_checks(b, base_url: str) -> None:
           and d["blogPublish"] is False
           and pg.input_value("#f-body").strip() == orig_body.strip() and d["src"]["sha"] == "sha-v1"
           and pg.evaluate("document.querySelector('#app').dataset.view") == "write"
-          and "线上" in pg.inner_text("#doc-path"), json.dumps(d, ensure_ascii=False)[:300])
+          and "线上" in pg.inner_text("#doc-path") and "信息" not in pg.inner_text("#doc-path"), json.dumps(d, ensure_ascii=False)[:300])
+    pg.click("#doc-path")
+    check("ui: clicking #doc-path still jumps to meta without 信息 › label",
+          pg.evaluate("document.querySelector('#app').dataset.view") == "meta")
+    pg.click(".tab[data-view=write]")
     check("live: unchanged load rebuilds the exact file", pg.evaluate("window.__pilogWrite.build()") == src)
+
+    # ---- quick math toolbar buttons ($ and $$) ----
+    pg.evaluate("""() => {
+      document.getElementById('app').classList.add('is-fine');
+      const b = document.getElementById('f-body');
+      const v = b.value;
+      b.focus();
+      b.setSelectionRange(v.length, v.length);
+    }""")
+    pg.click("#fmt-keys [data-k=math]")
+    check("toolbar: $ inserts inline math $x$", pg.input_value("#f-body").endswith("$x$"), pg.input_value("#f-body")[-20:])
+    pg.evaluate("""() => {
+      const b = document.getElementById('f-body');
+      b.value = b.value.slice(0, -3);
+      b.dispatchEvent(new Event('input', { bubbles: true }));
+      b.setSelectionRange(b.value.length, b.value.length);
+    }""")
+    pg.click("#fmt-keys [data-k=mathblock]")
+    check("toolbar: $$ inserts display math block", pg.input_value("#f-body").rstrip().endswith("$$\n\n$$"), repr(pg.input_value("#f-body")[-20:]))
+    pg.evaluate("document.getElementById('app').classList.remove('is-fine')")
+    pg.fill("#f-body", orig_body.rstrip() + "\n")
 
     # ---- edit in place → stage → diff review → PR updating the existing file ----
     pg.fill("#f-body", pg.input_value("#f-body").rstrip() + "\n\n手机上补的一段。\n")
@@ -637,8 +662,7 @@ def live_edit_checks(b, base_url: str) -> None:
     check("live: unsafe ?path= refused without a request",
           "路径无效" in pg.inner_text("#rm-out") and gh(pg, "S.calls.length") == 0)
     pg.evaluate("window.__gh.fail = [{ sig: 'GET " + REPO + "/contents', status: 401, message: 'Bad credentials' }]")
-    pg.fill("#rm-in", LIVE_PATH)
-    pg.click("#btn-rm-load")
+    pg.evaluate("window.__pilogWrite.load(" + json.dumps(LIVE_PATH) + ")")
     wait_js(pg, "!!document.querySelector('#rm-out .pub-box.is-err [data-rm=token]')")
     check("live: 401 while loading locks the token", "401" in pg.inner_text("#rm-out")
           and "is-bad" in (pg.get_attribute("#tok-row", "class") or ""))
@@ -682,23 +706,72 @@ def live_edit_checks(b, base_url: str) -> None:
           "已发布" in pg.inner_text("#pk-src") and api() == [] and len(index_hits()) == 1
           and lv[0]["o"] == ["d:" + x for x in pub_top] and lv[1]["o"] == pub_toy
           and [x["v"] for x in lv] == ["d:toy", "f:10pi.md"], repr((lv, api(), index_hits())))
-    check("picker: paste fallback stays collapsed under 高级", not pg.evaluate("document.querySelector('#rm-adv').open"))
-    pg.select_option("#pk select[data-i='1']", "f:osu-lyrics.md")
-    wait_js(pg, "!document.querySelector('.sheet.is-open') && window.__pilogWrite.current().src.path === 'blogs/posts/toy/osu-lyrics.md'")
+    check("picker: legacy manual URL paste input removed in favor of WYSIWYG site picker",
+          pg.locator("#rm-adv").count() == 0 and pg.locator("#rm-in").count() == 0
+          and pg.locator("#btn-open-site-pick").is_visible())
+
+    # ---- WYSIWYG Pilog site picker + live draft reflection ----
+    pg.click("#btn-open-site-pick")
+    wait_js(pg, "document.querySelector('#app').dataset.view === 'preview' && !document.querySelector('#pv-site').hidden")
+    wait_js(pg, "!!document.querySelector('#site-frame').contentDocument && !!document.querySelector('#site-frame').contentDocument.querySelector('#card-grid .card')")
+    check("site preview: renders real Pilog homepage cards with quick-pull buttons",
+          pg.evaluate("""() => {
+            const doc = document.querySelector('#site-frame').contentDocument;
+            return !!doc.querySelector('link[href*="css/style.css"]')
+              && doc.querySelectorAll('#card-grid article.card').length > 0
+              && doc.querySelectorAll('.pilog-pick-btn').length > 0;
+          }"""))
+    # Pull osu-lyrics WYSIWYG directly from the embedded Pilog site homepage
+    pg.evaluate("window.__gh.calls = []")
+    pg.evaluate("""() => {
+      const doc = document.querySelector('#site-frame').contentDocument;
+      const btn = doc.querySelector('[data-pilog-pull="blogs/posts/toy/osu-lyrics.md"]');
+      if (!btn) throw new Error('missing pull button for osu-lyrics');
+      btn.click();
+    }""")
+    wait_js(pg, "document.querySelector('#app').dataset.view === 'write' && window.__pilogWrite.current().src && window.__pilogWrite.current().src.path === 'blogs/posts/toy/osu-lyrics.md'")
     load = gh(pg, "S.calls.find(c => c.path.includes('/contents/'))")
-    check("picker (public): posts → toy → osu-lyrics loads anonymously",
+    check("site picker (WYSIWYG): clicking 拉取 on Pilog card pulls osu-lyrics anonymously",
           load["auth"] == "" and load["path"] == f"{REPO}/contents/blogs/posts/toy/osu-lyrics.md" and load["query"] == {"ref": "pilog"}
           and pg.evaluate("window.__pilogWrite.current().slug") == "osu-lyrics", repr(load))
+
+    # Edit the pulled article locally and verify its edits reflect live on BOTH homepage & post page in Pilog site preview
+    pg.fill("#f-title", "osu-lyrics 本地整站预览测试标题")
+    pg.fill("#f-body", "本地实时改动验证：$E = mc^2$\n\n$$\n\\alpha + \\beta = \\gamma\n$$\n")
+    pg.wait_for_timeout(450)
+    pg.click(".tab[data-view=preview]")
+    wait_js(pg, "document.querySelector('#site-frame').contentDocument && document.querySelector('#site-frame').contentDocument.body.innerText.includes('osu-lyrics 本地整站预览测试标题')")
+    check("site preview: homepage card live-reflects local draft edits with 本地改动 badge",
+          pg.evaluate("""() => {
+            const doc = document.querySelector('#site-frame').contentDocument;
+            const edited = doc.querySelector('#card-grid article.card.pilog-live-edited');
+            return !!edited && edited.innerText.includes('osu-lyrics 本地整站预览测试标题') && edited.innerText.includes('本地改动');
+          }"""))
+    pg.click("#site-cur-btn")
+    wait_js(pg, "document.querySelector('#site-frame').contentDocument && !!document.querySelector('#site-frame').contentDocument.querySelector('article.post.pilog-live-post-edited')")
+    wait_js(pg, "document.querySelector('#site-frame').contentDocument && document.querySelector('#site-frame').contentDocument.querySelectorAll('.katex').length >= 1")
+    check("site preview: post page reflects local title, body, and KaTeX equations in Pilog layout",
+          pg.evaluate("""() => {
+            const doc = document.querySelector('#site-frame').contentDocument;
+            const h1 = doc.querySelector('article.post .post-title');
+            const body = doc.querySelector('article.post .post-body');
+            return !!h1 && h1.textContent === 'osu-lyrics 本地整站预览测试标题'
+              && !!body && body.textContent.includes('本地实时改动验证')
+              && doc.querySelectorAll('.katex').length >= 1;
+          }"""))
+    pg.click("#site-overlay-btn")
+    wait_js(pg, "document.querySelector('#site-frame').contentDocument && !document.querySelector('#site-frame').contentDocument.querySelector('article.post.pilog-live-post-edited')")
+    check("site preview: toggling 改动 OFF shows unmodified live Pilog article",
+          pg.evaluate("document.querySelector('#site-frame').contentDocument.querySelector('article.post .post-title').textContent") != "osu-lyrics 本地整站预览测试标题")
+    pg.click("#site-overlay-btn")
+    pg.click("#site-pull-btn")
+    wait_js(pg, "document.querySelector('#app').dataset.view === 'write'")
+    pg.click(".tab[data-view=write]")
     pg.evaluate("window.__gh.calls = []")
-    pg.click("#btn-drafts")
-    pg.click("#d-menu")
-    pg.click("#d-menu-pop [data-open=remote]")
-    pg.click("#rm-adv > summary")
-    pg.fill("#rm-in", "posts/toy/10pi.html")
-    pg.click("#btn-rm-load")
+    pg.evaluate("window.__pilogWrite.load('posts/toy/10pi.html')")
     wait_js(pg, "!document.querySelector('.sheet.is-open') && window.__pilogWrite.current().slug === '10pi'")
-    check("live: pasted path still loads (anonymously while the token is bad)",
-          [(c["path"], c["auth"]) for c in gh(pg, "S.calls")] == [(f"{REPO}/contents/{LIVE_PATH}", "")] and len(index_hits()) == 1,
+    check("live: programmatic loadRemote still works anonymously while token is bad",
+          [(c["path"], c["auth"]) for c in gh(pg, "S.calls")] == [(f"{REPO}/contents/{LIVE_PATH}", "")],
           repr(gh(pg, "S.calls")))
 
     # ---- token → full repo tree in one request, folders expand from cache ----

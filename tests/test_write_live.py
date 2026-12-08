@@ -119,7 +119,7 @@ def main():
                 expect(page.locator('#pk select').first).to_be_enabled(timeout=60000)
                 page.locator('#pk select').nth(0).select_option('d:toy')
                 page.screenshot(path=str(OUT / 'picker.png'), full_page=True)
-                assert not page.locator('#rm-adv').evaluate('el => el.open')
+                expect(page.locator('#btn-open-site-pick')).to_be_visible()
                 with page.expect_response(
                     lambda response: '/contents/blogs/posts/toy/10pi.md' in response.url,
                     timeout=60000,

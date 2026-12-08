@@ -25,6 +25,7 @@ WRITER_JS_MODULES = [
     "js/connectors/gh-vault.js",
     "js/connectors/gh-pr.js",
     "js/connectors/registry.js",
+    "js/site-preview.js",
     "js/drafts.js",
     "js/editor.js",
     "js/main.js",
@@ -89,9 +90,10 @@ def bundle_writer_html(root: Path, base_path: str = "") -> str:
     if mod_tag not in html:
         raise RuntimeError("apps/write/index.html missing <script type=\"module\" src=\"js/main.js\"></script>")
     # Single-file mode does not use external module script tags, though fonts/platform stay compatible.
+    safe_js = re.sub(r"</script", r"<\/script", js_text, flags=re.IGNORECASE)
     html = html.replace(
         mod_tag,
-        '<script>\n(function () {\n  "use strict";\n\n' + js_text + "\n})();\n</script>",
+        '<script>\n(function () {\n  "use strict";\n\n' + safe_js + "\n})();\n</script>",
         1,
     )
     return html
