@@ -285,7 +285,25 @@ check("system bars follow the in-app theme toggle", (await page.evaluate(() => w
 await page.click("#sheet-more [data-close]");
 await page.waitForTimeout(300);
 await shot("6-dark-editor");
-check("piwiki target is present but disabled", await page.$eval("#app-piwiki", (b) => b.disabled));
+check("piwiki / pinotes sync target is enabled", !(await page.$eval("#app-piwiki", (b) => b.disabled)));
+await page.click(".cta");
+await page.waitForTimeout(150);
+await page.click("#app-piwiki");
+await page.waitForSelector("#sheet-sync.is-open", { timeout: 3000 }).catch(() => {});
+check("clicking #app-piwiki opens #sheet-sync", await page.evaluate(() => document.querySelector("#sheet-sync").classList.contains("is-open")));
+await page.click('#sync-mode [data-m="cloud"]');
+await page.fill("#sync-cloud-url", "/notes");
+await page.fill("#sync-cloud-tok", "pinotes_test_token_123456");
+await page.check("#sync-remember");
+await page.click("#btn-sync-save");
+await page.waitForTimeout(250);
+const sec2 = await page.evaluate(() => JSON.parse(Storage.prototype.getItem.call(localStorage, "__mock.sec") || "{}"));
+check("cloudToken stored via PilogSecure, not in WebView localStorage",
+  sec2["pilog.write.cloudToken"] === "pinotes_test_token_123456" &&
+  !(await page.evaluate(() => Object.keys(localStorage).includes("pilog.write.cloudToken"))),
+  JSON.stringify(sec2));
+await page.click("#sheet-sync [data-close]");
+await page.waitForTimeout(150);
 check("no page errors", errors.length === 0, errors.join("\n"));
 
 await browser.close();
