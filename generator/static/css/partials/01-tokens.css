@@ -1,0 +1,101 @@
+/* ============================================================
+   pilog — pixel / minimal theme
+   Palette borrowed from the Chrome offline dino screen:
+   #f7f7f7 paper · #3c4043 ink · #5f6368 text · #9aa0a6 mute
+   #dadce0 hairline · #f1f3f4 panel · #1a73e8 accent
+   ============================================================ */
+
+:root {
+  --paper: #f7f7f7;
+  --panel: #f1f3f4;
+  --hairline: #dadce0;
+  --ink: #3c4043;
+  --text: #5f6368;
+  --mute: #9aa0a6;
+  --shadow: #e8eaed;
+  --accent: #1a73e8;
+  --highlight: #fbbc04;
+  /* raised surfaces (search focus, graph nodes, tree roots) */
+  --raise: #ffffff;
+  /* soft accent tint (blockquote, tree flash) */
+  --accent-soft: #e8f0fe;
+  /* highlight backgrounds (featured items) */
+  --hl-bg: #fff8e1;
+  /* even table rows */
+  --table-stripe: #fbfbfb;
+  /* semi-transparent paper overlays (card cover, graph loading / hint) */
+  --paper-90: rgba(247, 247, 247, 0.9);
+  --paper-85: rgba(247, 247, 247, 0.85);
+  --paper-60: rgba(247, 247, 247, 0.6);
+  /* syntax highlight tokens */
+  --sync-green: #188038;
+  --sync-red: #c5221f;
+  --sync-orange: #b06000;
+  --sync-gray: #5f6368;
+  --font-sans: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei",
+    system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "SF Mono", Consolas,
+    "Courier New", monospace;
+  --border: 2px solid var(--ink);
+  --shadow-px: 5px 5px 0 0 var(--shadow);
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  --paper: #17181a;
+  --panel: #232529;
+  --hairline: #3d4045;
+  --ink: #e4e6e9;
+  --text: #b4b8bd;
+  --mute: #82868b;
+  --shadow: #0c0d0e;
+  --accent: #7cabf5;
+  --highlight: #fdd663;
+  --raise: #232529;
+  --accent-soft: #24344f;
+  --hl-bg: #40361a;
+  --table-stripe: #1d1f22;
+  --paper-90: rgba(23, 24, 26, 0.9);
+  --paper-85: rgba(23, 24, 26, 0.85);
+  --paper-60: rgba(23, 24, 26, 0.6);
+  --sync-green: #6fcf8e;
+  --sync-red: #f08a84;
+  --sync-orange: #e9a95c;
+  --sync-gray: #9aa0a6;
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+}
+
+img {
+  max-width: 100%;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+

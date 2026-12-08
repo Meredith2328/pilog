@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#f7f7f7">
+<meta name="color-scheme" content="light dark">
+<meta name="mobile-web-app-capable" content="yes">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; font-src 'self' data:; connect-src 'self' https://api.github.com https://meredith2328.github.io https: http://127.0.0.1:* http://localhost:*; form-action 'none'; base-uri 'none'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>pilog · 手机写作</title>
+<link rel="stylesheet" href="/css/fonts.css">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/views.css">
+<link rel="stylesheet" href="css/sheets.css">
+<script>
+  (function () {
+    try {
+      var t = localStorage.getItem("pilog.theme");
+      if (t !== "light" && t !== "dark") {
+        t = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      }
+      document.documentElement.dataset.theme = t;
+    } catch (e) { /* storage blocked: stay light */ }
+  })();
+</script>
+</head>
+<body>
+<div class="app" id="app" data-view="write">
+  <header class="bar">
+    <a class="brand" id="brand" aria-label="pilog 手机写作">
+      <span class="pix" data-pix="dino"></span>
+      <span class="brand-t">PILOG·WRITE</span>
+    </a>
+    <button class="status-pill" id="status-pill" type="button" data-open="connectors" aria-label="保存与连接器状态">
+      <span class="save" id="save" role="status" aria-live="polite"><i></i><span id="save-t">就绪</span><span class="save-c" id="save-c"></span></span>
+      <span class="sync-pill" id="sync-pill" hidden><i></i><span id="sync-pill-t">未连</span></span>
+    </button>
+    <button class="pbtn" id="btn-drafts" type="button" aria-label="稿件列表">稿件 <span class="n" id="draft-n">1</span></button>
+  </header>
+
+  <main class="views">
+    <section class="view" id="view-meta" aria-label="文章信息">
+      <div class="form">
+        <div class="zone">▤ 位置</div>
+        <div class="fld">
+          <div class="lbl">分类目录 <small>blogs/posts/ 下的文件夹</small></div>
+          <div class="chips" id="cats" role="group" aria-label="分类"></div>
+          <div class="affix" id="cat-custom-wrap" style="margin-top:10px" hidden>
+            <span>posts/</span><input id="cat-custom" type="text" placeholder="如 notes/tools" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="done">
+          </div>
+        </div>
+        <div class="fld">
+          <label class="lbl" for="f-slug">文件名 <small>也是文章网址的一部分</small></label>
+          <div class="row">
+            <div class="affix" style="flex:1;min-width:0">
+              <input id="f-slug" data-f="slug" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="done">
+              <span>.md</span>
+            </div>
+            <button class="pbtn" id="btn-slug" type="button">按标题</button>
+          </div>
+          <p class="hint" id="slug-hint"></p>
+        </div>
+
+        <div class="zone">▤ 基本</div>
+        <div class="fld">
+          <label class="lbl" for="f-title-m">标题 <small>留空则取正文第一个标题</small></label>
+          <input class="inp" id="f-title-m" data-f="title" type="text" autocomplete="off" enterkeyhint="done">
+        </div>
+        <div class="fld">
+          <div class="lbl">日期 <small>时间可留空</small></div>
+          <div class="row">
+            <input class="inp mono" id="f-date" data-f="date" type="date" aria-label="日期">
+            <input class="inp mono" id="f-time" data-f="time" type="time" aria-label="时间" style="flex:0 0 34%">
+            <button class="pbtn" id="btn-now" type="button">现在</button>
+          </div>
+        </div>
+        <div class="fld">
+          <div class="lbl">标签 <small>回车或逗号添加</small></div>
+          <div class="tag-box chips" id="tag-box">
+            <input id="tag-in" type="text" placeholder="添加标签…" autocomplete="off" enterkeyhint="done" aria-label="添加标签">
+          </div>
+          <div class="chips sugs" id="tag-sugs" aria-label="常用标签"></div>
+        </div>
+        <div class="fld">
+          <label class="lbl" for="f-preview">卡片预览文本 <small id="preview-n">留空则自动截取正文</small></label>
+          <textarea class="inp" id="f-preview" data-f="preview" rows="3" placeholder="一两句话介绍这篇文章，支持 Markdown。"></textarea>
+        </div>
+        <label class="sw-row" id="row-blog-pub">
+          <span class="t"><b>待发博客</b><small>默认仅本地与 Vault 保存，勾选后可提交博客 PR</small></span>
+          <input class="sw" type="checkbox" id="f-blog-pub" data-f="blogPublish">
+        </label>
+        <label class="sw-row">
+          <span class="t"><b>草稿</b><small>勾选后写入 <code>draft: true</code>，这篇不会进入构建</small></span>
+          <input class="sw" type="checkbox" data-f="draft">
+        </label>
+        <div class="fld" style="margin-top:16px">
+          <div class="lbl">呈现视图 <small>同一份 Markdown 在网页与预览里的排版</small></div>
+          <div class="seg" id="view-seg" role="group" aria-label="view">
+            <button type="button" data-v="">自动</button>
+            <button type="button" data-v="blog">博客</button>
+            <button type="button" data-v="book">书籍</button>
+            <button type="button" data-v="compare">对比</button>
+          </div>
+        </div>
+
+        <details class="more" id="more">
+          <summary>更多字段 <small id="more-n"></small></summary>
+          <div class="in">
+            <div class="fld" style="margin-top:14px">
+              <label class="lbl" for="f-pimg">封面图 preview_image <small>相对 blogs/ 的路径</small></label>
+              <input class="inp mono" id="f-pimg" data-f="previewImage" type="text" placeholder="assets/cover.png" autocomplete="off" autocapitalize="none" spellcheck="false">
+            </div>
+            <div class="fld">
+              <div class="lbl">全局封面 feature <small>整卡显示封面 + 文章头图</small></div>
+              <div class="seg" id="feature-seg" role="group" aria-label="feature">
+                <button type="button" data-v="off">关</button>
+                <button type="button" data-v="on">用封面图</button>
+                <button type="button" data-v="path">指定图片</button>
+              </div>
+              <input class="inp mono" id="f-fpath" data-f="featurePath" type="text" placeholder="assets/hero.png" style="margin-top:10px" autocomplete="off" autocapitalize="none" spellcheck="false" hidden>
+            </div>
+            <label class="sw-row"><span class="t"><b>置顶</b><small><code>pin</code> · 只影响卡片视图</small></span><input class="sw" type="checkbox" data-f="pin"></label>
+            <label class="sw-row"><span class="t"><b>高亮</b><small><code>highlight</code> · 三种视图都加黄色描边</small></span><input class="sw" type="checkbox" data-f="highlight"></label>
+            <label class="sw-row"><span class="t"><b>隐藏</b><small><code>hidden</code> · 保留文件，但不生成页面</small></span><input class="sw" type="checkbox" data-f="hidden"></label>
+            <div class="two" style="margin-top:18px">
+              <div class="fld">
+                <label class="lbl" for="f-order">排序 order</label>
+                <input class="inp mono" id="f-order" data-f="order" type="text" inputmode="decimal" placeholder="按日期">
+              </div>
+              <div class="fld">
+                <label class="lbl" for="f-chap">分页 chapters_per_page</label>
+                <input class="inp mono" id="f-chap" data-f="chapters" type="text" inputmode="numeric" placeholder="不分页">
+              </div>
+            </div>
+            <div class="fld" style="margin-bottom:0">
+              <label class="lbl" for="f-extra">其他 front matter <small>导入时的未知字段，原样保留</small></label>
+              <textarea class="inp mono" id="f-extra" data-f="extra" rows="2" placeholder="published: true" spellcheck="false" autocapitalize="none"></textarea>
+            </div>
+          </div>
+        </details>
+
+        <div class="fm">
+          <div class="fm-h">FRONT MATTER <button type="button" id="btn-copy-fm">复制</button></div>
+          <div class="fm-path" id="fm-path"></div>
+          <pre id="fm-pre"></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="view-write" aria-label="写作">
+      <div class="doc-head">
+        <input class="doc-title" id="f-title" data-f="title" type="text" placeholder="标题" autocomplete="off" enterkeyhint="next" aria-label="标题">
+        <div class="doc-sub">
+          <button class="doc-path" id="doc-path" type="button" aria-label="编辑文件位置与信息"></button>
+          <button class="stage-chip" id="btn-stage-blog" type="button" aria-pressed="false" title="勾选后加入博客待发清单">☐ 仅本地</button>
+        </div>
+      </div>
+      <textarea class="doc-body" id="f-body" data-f="body" spellcheck="false" autocapitalize="sentences" aria-label="正文"
+        placeholder="从这里开始写。&#10;&#10;## 二级标题&#10;&#10;正文支持 **加粗**、`代码`、[链接](https://)、&#10;[[另一篇文章]] 与 ![[图片.png]]。&#10;&#10;- 列表项（回车自动续写）&#10;> [!note] 提示框"></textarea>
+    </section>
+
+    <section class="view" id="view-preview" aria-label="预览">
+      <div class="pv-top">
+        <div class="seg" id="pv-seg" role="group" aria-label="预览模式">
+          <button type="button" data-v="post" aria-pressed="true">文章</button>
+          <button type="button" data-v="card" aria-pressed="false">首页卡片</button>
+        </div>
+        <small id="pv-stat"></small>
+      </div>
+      <div id="pv-out"></div>
+    </section>
+  </main>
+
+  <div class="dock">
+    <div class="fmt" id="fmt">
+      <div class="fmt-scroll" id="fmt-keys" role="toolbar" aria-label="格式">
+        <button class="fk big" type="button" data-k="undo" aria-label="撤销">↶</button>
+        <button class="fk sep big" type="button" data-k="redo" aria-label="重做">↷</button>
+        <button class="fk" type="button" data-k="h" aria-label="标题">H</button>
+        <button class="fk" type="button" data-k="b" aria-label="加粗">B</button>
+        <button class="fk" type="button" data-k="i" aria-label="斜体"><i>I</i></button>
+        <button class="fk" type="button" data-k="s" aria-label="删除线"><s>S</s></button>
+        <button class="fk sep big" type="button" data-k="code" aria-label="行内代码">`</button>
+        <button class="fk" type="button" data-k="ul" aria-label="无序列表">•</button>
+        <button class="fk" type="button" data-k="ol" aria-label="有序列表">1.</button>
+        <button class="fk" type="button" data-k="task" aria-label="任务">[ ]</button>
+        <button class="fk" type="button" data-k="quote" aria-label="引用">&gt;</button>
+        <button class="fk sep" type="button" data-k="fence" aria-label="代码块">```</button>
+        <button class="fk" type="button" data-k="link" aria-label="链接">[]()</button>
+        <button class="fk" type="button" data-k="wiki" aria-label="站内引用">[[ ]]</button>
+        <button class="fk sep" type="button" data-k="hr" aria-label="分隔线">—</button>
+        <button class="fk" type="button" data-k="outdent" aria-label="减少缩进">⇤</button>
+        <button class="fk" type="button" data-k="indent" aria-label="增加缩进">⇥</button>
+      </div>
+      <button class="fk-img" type="button" id="btn-fmt-img" data-k="img" aria-label="插入图片" title="插入图片（图片库）"><span class="pix" data-pix="img"></span></button>
+      <button class="fk-done" type="button" id="btn-done">完成</button>
+    </div>
+    <nav class="tabs" aria-label="视图">
+      <div class="seg-tabs" role="tablist">
+        <button class="tab" type="button" role="tab" data-view="meta" aria-selected="false"><span class="pix" data-pix="meta"></span>信息</button>
+        <button class="tab" type="button" role="tab" data-view="write" aria-selected="true"><span class="pix" data-pix="write"></span>写作</button>
+        <button class="tab" type="button" role="tab" data-view="preview" aria-selected="false"><span class="pix" data-pix="eye"></span>预览</button>
+      </div>
+      <button class="cta" id="btn-deliver" type="button" data-open="export"><span class="cta-dot" id="cta-dot" hidden></span><span class="pix" data-pix="export"></span><span id="cta-label">导出</span></button>
+    </nav>
+  </div>
+</div>
+
+<div class="scrim" id="scrim"></div>
+
+<!-- 1. 交付与导出面板 (#sheet-export) -->
+<section class="sheet" id="sheet-export" role="dialog" aria-modal="true" aria-labelledby="sh-export-t">
+  <div class="sheet-h"><span id="sh-export-t">交付与导出</span><small id="sh-export-sub"></small><button class="x" type="button" data-close aria-label="关闭">×</button></div>
+  <div class="sheet-b">
+    <div class="file">
+      <div class="file-path" id="ex-path"></div>
+      <div class="file-stat" id="ex-stat"></div>
+    </div>
+    <div id="ex-notes"></div>
+    <div id="ex-images"></div>
+
+    <div id="deliver-vault-note" class="note" hidden>🔒 私密库已暂停外部连接器，仅支持本机导出。</div>
+
+    <div id="deliver-sync-box" hidden>
+      <div class="sub"><span>VAULT 同步</span><button class="sub-act" type="button" data-open="connectors">连接器 ›</button></div>
+      <div class="tokrow" id="sync-ex-row" hidden><i></i><span class="t" id="sync-ex-t">同步：未启用</span><button type="button" data-open="connectors">连接器</button></div>
+      <button class="pbtn primary block deliver-action" type="button" id="btn-sync-now">
+        <span><b id="sync-now-title">立即同步</b><br><small id="sync-now-sub"></small></span><span class="badge hl" id="sync-now-b">SYNC</span>
+      </button>
+    </div>
+
+    <div id="deliver-blog-box" hidden>
+      <div class="sub"><span>博客发布</span><button class="sub-act" type="button" data-open="connectors">连接器 ›</button></div>
+      <label class="sw-row" style="min-height:48px;border-bottom:0">
+        <span class="t"><b>待发博客</b><small id="deliver-cur-hint">默认不发布到博客</small></span>
+        <input class="sw" type="checkbox" id="deliver-cur-stage">
+      </label>
+      <button class="pbtn block deliver-action" type="button" id="btn-open-publish" data-open="publish" style="margin-top:6px">
+        <span><b>待发清单与 Diff</b><br><small id="deliver-pub-sub"></small></span><span class="badge ink" id="deliver-pub-badge">0 篇 ›</span>
+      </button>
+    </div>
+
+    <div id="deliver-empty-conn" style="margin-top:16px">
+      <button class="pbtn block dashed" type="button" id="btn-add-connector" data-open="connectors">
+        <span>+ 配置连接器</span><span style="color:var(--accent);font-weight:700">设置 ›</span>
+      </button>
+    </div>
+
+    <div class="sub"><span>本机文件</span></div>
+    <div class="three">
+      <button class="pbtn primary compact block" type="button" id="btn-download"><span class="pix" data-pix="export"></span><span id="btn-download-t">下载 .md</span></button>
+      <button class="pbtn compact block" type="button" id="btn-share" hidden>分享…</button>
+      <button class="pbtn compact block" type="button" id="btn-copy-all">复制全文</button>
+    </div>
+    <p class="hint" id="ex-local-hint" style="margin-top:10px">下载后放进仓库 <code id="ex-dir">blogs/posts/toy/</code>。</p>
+  </div>
+</section>
+
+<!-- 2. 博客发布确认与 Diff 二次核对 (#sheet-publish) -->
+<section class="sheet" id="sheet-publish" role="dialog" aria-modal="true" aria-labelledby="sh-pub-t">
+  <div class="sheet-h">
+    <button class="back" type="button" data-open="export">‹ 交付</button>
+    <span id="sh-pub-t">发布确认</span>
+    <small id="pub-hdr-sub"></small>
+    <button class="x" type="button" data-close aria-label="关闭">×</button>
+  </div>
+  <div class="sheet-b">
+    <div class="tokrow" id="tok-row" hidden><i></i><span class="t" id="tok-row-t"></span><button type="button" data-open="connectors">连接器</button></div>
+    <p class="note" id="pub-lock" hidden>请先在「连接器」配置 GitHub 令牌。</p>
+
+    <div class="sub">
+      <span>待发清单 <small id="pub-stage-count"></small></span>
+      <button class="sub-act" type="button" id="btn-pub-show-all">全部稿件</button>
+    </div>
+    <div class="stage-list" id="pub-stage-list"></div>
+
+    <div class="sub">
+      <span>变更 DIFF <small id="pub-diff-target"></small></span>
+      <button class="sub-act" type="button" id="btn-pub-refresh">刷新基线</button>
+    </div>
+    <div class="diff-list" id="pub-diff-list"></div>
+
+    <p class="hint" id="pub-summary" style="margin:0 0 10px"></p>
+    <button class="pbtn primary block deliver-action" type="button" id="btn-publish" disabled>
+      <span>提交博客 PR<br><small id="pub-sub"></small></span><span class="badge" id="pub-badge">待勾选</span>
+    </button>
+    <ol class="steps" id="pub-steps" hidden></ol>
+    <div id="pub-out"></div>
+  </div>
+</section>
+
+<!-- 3. 统一连接器配置面板 (#sheet-connectors) -->
+<section class="sheet" id="sheet-connectors" role="dialog" aria-modal="true" aria-labelledby="sh-conn-t">
+  <div class="sheet-h">
+    <button class="back" type="button" data-open="more">‹ 设置</button>
+    <span id="sh-conn-t">连接器</span>
+    <small id="conn-hdr-sub"></small>
+    <button class="x" type="button" data-close aria-label="关闭">×</button>
+  </div>
+  <div class="sheet-b">
+    <div class="sub" style="margin-top:4px"><span>GITHUB 令牌 · Vault 与 PR 共用</span></div>
+    <div class="file" style="margin-bottom:10px">
+      <div class="file-path" id="tok-state">未设置</div>
+      <div class="file-stat" id="tok-where">用于 GitHub Vault 与博客 PR</div>
+    </div>
+    <div class="fld" style="margin-bottom:12px">
+      <label class="lbl" for="tok-in">Fine-grained token</label>
+      <input class="inp mono" id="tok-in" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" placeholder="github_pat_…">
+    </div>
+    <label class="sw-row">
+      <span class="t"><b>记住令牌</b><small>关闭则仅本次会话有效</small></span>
+      <input class="sw" type="checkbox" id="tok-remember">
+    </label>
+    <div class="two" style="margin-top:12px">
+      <button class="pbtn primary compact block" type="button" id="btn-tok-save">保存并验证</button>
+      <button class="pbtn danger compact block" type="button" id="btn-tok-clear">清除</button>
+    </div>
+    <div id="tok-msg"></div>
+
+    <details class="more" style="margin-top:12px;margin-bottom:16px">
+      <summary>最小权限说明</summary>
+      <div class="in help" style="padding-top:12px">
+        <ol>
+          <li><b>新建 fine-grained token</b><p><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">GitHub Token 创建页</a>，选 Only select repositories 指定目标仓库。</p></li>
+          <li><b>仅勾选两项权限</b><p><code>Contents: Read and write</code> 与 <code>Pull requests: Read and write</code>。</p></li>
+        </ol>
+      </div>
+    </details>
+
+    <div class="sub"><span>通道</span></div>
+
+    <!-- Connector 1: Pinotes Cloud Hub -->
+    <details class="conn-card" id="card-conn-hub">
+      <summary>
+        <i></i>
+        <span class="conn-meta"><b>Pinotes Cloud Hub</b><small id="conn-hub-sub">云端笔记同步</small></span>
+        <span class="badge" id="conn-hub-badge">OFF</span>
+      </summary>
+      <div class="conn-body">
+        <label class="sw-row" style="padding-top:0">
+          <span class="t"><b>启用</b></span>
+          <input class="sw" type="checkbox" id="conn-hub-on">
+        </label>
+        <div class="fld" style="margin-top:10px">
+          <label class="lbl" for="sync-cloud-url">Hub 地址 <small>/notes 或 https://…/notes</small></label>
+          <input class="inp mono" id="sync-cloud-url" type="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="/notes 或 https://…/notes">
+        </div>
+        <div class="fld">
+          <label class="lbl" for="sync-cloud-tok">Sync Token</label>
+          <input class="inp mono" id="sync-cloud-tok" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" placeholder="留空保持不变">
+        </div>
+        <label class="sw-row">
+          <span class="t"><b>记住 Token</b><small>关闭则仅本次会话有效</small></span>
+          <input class="sw" type="checkbox" id="sync-remember" checked>
+        </label>
+        <div class="two" style="margin-top:12px">
+          <button class="pbtn primary compact block" type="button" id="btn-sync-save">保存并测试连接</button>
+          <button class="pbtn compact block" type="button" id="btn-sync-pull">远端列表 ›</button>
+        </div>
+        <div class="two" style="margin-top:8px">
+          <button class="pbtn compact block" type="button" id="btn-sync-flush">同步待发队列</button>
+          <button class="pbtn danger compact block" type="button" id="btn-sync-clear">清空配置</button>
+        </div>
+      </div>
+    </details>
+
+    <!-- Connector 2: GitHub Direct Vault -->
+    <details class="conn-card" id="card-conn-ghv">
+      <summary>
+        <i></i>
+        <span class="conn-meta"><b>GitHub Vault</b><small id="conn-ghv-sub">直写仓库分支</small></span>
+        <span class="badge" id="conn-ghv-badge">OFF</span>
+      </summary>
+      <div class="conn-body">
+        <label class="sw-row" style="padding-top:0">
+          <span class="t"><b>启用</b></span>
+          <input class="sw" type="checkbox" id="conn-ghv-on">
+        </label>
+        <div class="fld" style="margin-top:10px">
+          <label class="lbl" for="sync-gh-repo">仓库 <small>owner/repo</small></label>
+          <input class="inp mono" id="sync-gh-repo" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="owner/notes-vault">
+        </div>
+        <div class="two">
+          <div class="fld">
+            <label class="lbl" for="sync-gh-branch">分支</label>
+            <input class="inp mono" id="sync-gh-branch" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="main">
+          </div>
+          <div class="fld">
+            <label class="lbl" for="sync-gh-dir">目录前缀 <small>可选</small></label>
+            <input class="inp mono" id="sync-gh-dir" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="留空根目录">
+          </div>
+        </div>
+        <button class="pbtn primary compact block" type="button" id="btn-ghv-save">保存并测试连接</button>
+      </div>
+    </details>
+
+    <!-- Connector 3: GitHub Pages Blog PR -->
+    <details class="conn-card" id="card-conn-ghpr">
+      <summary>
+        <i></i>
+        <span class="conn-meta"><b>博客仓库 PR</b><small id="conn-ghpr-sub">Meredith2328/pilog@pilog</small></span>
+        <span class="badge" id="conn-ghpr-badge">ON</span>
+      </summary>
+      <div class="conn-body">
+        <label class="sw-row" style="padding-top:0">
+          <span class="t"><b>启用</b></span>
+          <input class="sw" type="checkbox" id="conn-ghpr-on" checked>
+        </label>
+        <div class="two" style="margin-top:10px">
+          <div class="fld">
+            <label class="lbl" for="pub-gh-repo">博客仓库 <small>owner/repo</small></label>
+            <input class="inp mono" id="pub-gh-repo" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Meredith2328/pilog">
+          </div>
+          <div class="fld">
+            <label class="lbl" for="pub-gh-base">目标分支</label>
+            <input class="inp mono" id="pub-gh-base" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="pilog">
+          </div>
+        </div>
+        <button class="pbtn primary compact block" type="button" id="btn-ghpr-save">保存目标</button>
+      </div>
+    </details>
+
+    <label class="sw-row">
+      <span class="t"><b>保存后自动同步 Vault</b></span>
+      <input class="sw" type="checkbox" id="sync-auto" checked>
+    </label>
+    <div id="sync-msg"></div>
+  </div>
+</section>
+
+<!-- 4. 图片库面板 (#sheet-images) -->
+<section class="sheet" id="sheet-images" role="dialog" aria-modal="true" aria-labelledby="sh-images-t">
+  <div class="sheet-h"><span id="sh-images-t">图片</span><small id="images-sub"></small><button class="x" type="button" data-close aria-label="关闭">×</button></div>
+  <div class="sheet-b img-body" id="img-body">
+    <div class="img-bar">
+      <button class="pbtn primary" type="button" id="img-camera">拍照</button>
+      <button class="pbtn" type="button" id="img-pick">相册</button>
+      <button class="pbtn" type="button" id="img-paste" hidden>粘贴</button>
+    </div>
+    <div class="img-grid" id="img-grid"></div>
+    <div class="img-empty" id="img-empty">还没有图片。拍照、从相册选择，或把图片拖进来。</div>
+    <div class="img-editor" id="img-editor" hidden>
+      <div class="img-ed-head">
+        <button class="img-back" type="button" id="img-back">‹ 全部图片</button>
+        <b id="img-name"></b>
+      </div>
+      <div class="img-rename-row" id="img-rename-row" hidden>
+        <input id="img-rename-in" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="新的图片文件名">
+        <button class="img-tool" type="button" id="img-rename-ok">确定</button>
+        <button class="img-tool" type="button" id="img-rename-cancel">取消</button>
+      </div>
+      <div class="img-stage" id="img-stage"><canvas id="img-canvas"></canvas><div class="img-crop" id="img-crop" hidden></div></div>
+      <div class="img-tools">
+        <button class="img-tool" type="button" data-img="crop" id="img-crop-tool">裁剪</button>
+        <button class="img-tool" type="button" data-img="rotl">↺ 90°</button>
+        <button class="img-tool" type="button" data-img="rotr">↻ 90°</button>
+        <button class="img-tool" type="button" data-img="fliph">水平翻转</button>
+        <button class="img-tool" type="button" data-img="flipv">垂直翻转</button>
+        <button class="img-tool" type="button" id="img-crop-apply" hidden>应用裁剪</button>
+      </div>
+      <div class="img-row">
+        <label class="img-label" for="img-long">长边</label>
+        <select id="img-long">
+          <option value="0">原尺寸</option>
+          <option value="2000">2000px</option>
+          <option value="1600">1600px</option>
+          <option value="1200">1200px</option>
+          <option value="800">800px</option>
+        </select>
+        <span class="img-info" id="img-info"></span>
+      </div>
+      <div class="img-actions">
+        <button class="pbtn primary img-wide" type="button" id="img-apply">保存修改</button>
+        <button class="pbtn" type="button" id="img-reset">撤销修改</button>
+        <button class="pbtn" type="button" id="img-insert">插入正文</button>
+        <button class="pbtn" type="button" id="img-copy">复制引用</button>
+        <button class="pbtn" type="button" id="img-cover">设为预览图</button>
+        <button class="pbtn" type="button" id="img-share">下载 / 分享</button>
+        <button class="pbtn" type="button" id="img-rename">重命名</button>
+        <button class="pbtn danger" type="button" id="img-del">删除</button>
+      </div>
+      <p class="hint img-hint">裁剪：点「裁剪」后在图上拖动选框，再点「应用裁剪」。插入的引用是 <code>![[文件名]]</code>，发布时会自动上传到 <code>blogs/assets/</code>。</p>
+    </div>
+    <input type="file" id="img-file" accept="image/*" multiple hidden>
+    <input type="file" id="img-camera-in" accept="image/*" capture="environment" hidden>
+  </div>
+</section>
+
+<!-- 5. 稿件列表面板 (#sheet-drafts) -->
+<section class="sheet" id="sheet-drafts" role="dialog" aria-modal="true" aria-labelledby="sh-drafts-t">
+  <div class="sheet-h"><span id="sh-drafts-t">稿件</span><small id="drafts-sub"></small><button class="x" type="button" data-close aria-label="关闭">×</button></div>
+  <div class="sheet-b">
+    <div class="dtools">
+      <div class="dtools-row">
+        <button class="pbtn primary dbtn" type="button" id="btn-new">新建</button>
+        <label class="dsort" for="d-sort"><span class="sr">排序</span>
+          <select id="d-sort" aria-label="排序方式">
+            <option value="updated">编辑时间</option>
+            <option value="created">创建时间</option>
+            <option value="title">名称拼音</option>
+            <option value="manual">手动排序</option>
+          </select>
+          <span class="car" aria-hidden="true">▾</span>
+        </label>
+        <div class="dsearch">
+          <input id="d-search" type="search" placeholder="搜索标题" aria-label="搜索稿件" autocomplete="off" spellcheck="false" enterkeyhint="search">
+          <button type="button" id="d-search-full" aria-pressed="false" aria-label="搜索全文" title="搜索全文">全文</button>
+          <button type="button" id="d-search-clear" aria-label="清除搜索" hidden>×</button>
+        </div>
+        <div class="dmenu">
+          <button class="dmenu-btn" type="button" id="d-menu" aria-expanded="false" aria-controls="d-menu-pop" aria-label="更多操作">⋯</button>
+          <button class="dmenu-btn" type="button" id="d-back" aria-label="返回全部稿件" hidden>←</button>
+          <div class="dmenu-pop" id="d-menu-pop" hidden>
+            <button type="button" data-open="remote">从连接器打开<span class="go">›</span></button>
+            <button type="button" id="btn-import">导入 .md<span class="go">↵</span></button>
+            <button type="button" id="d-pub-queue" class="sep" data-open="publish">待发清单<small id="d-pub-badge"></small><span class="go">›</span></button>
+            <button type="button" id="d-images" class="sep">图片库<span class="go">›</span></button>
+            <button type="button" id="d-archived">查看归档文章<span class="go">›</span></button>
+            <button type="button" class="sep" data-open="more">设置<span class="go">›</span></button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="draft-list"></div>
+    <input type="file" id="file-in" accept=".md,.markdown,text/markdown,text/plain" hidden>
+  </div>
+</section>
+
+<!-- 6. 设置面板 (#sheet-more) -->
+<section class="sheet" id="sheet-more" role="dialog" aria-modal="true" aria-labelledby="sh-more-t">
+  <div class="sheet-h"><span id="sh-more-t">设置</span><button class="x" type="button" data-close aria-label="关闭">×</button></div>
+  <div class="sheet-b more-body">
+    <button class="mrow" type="button" data-open="connectors">连接器<small id="more-conn-s">未配置</small><span class="go">›</span></button>
+    <button class="mrow" type="button" id="btn-theme">外观<small id="more-theme">浅色</small><span class="go">›</span></button>
+    <div id="draft-app-slot"></div>
+    <button class="mrow" type="button" data-open="help">手势与使用说明<span class="go">›</span></button>
+    <p class="hint" id="more-storage-hint">稿件与配置保存在本机浏览器。</p>
+  </div>
+</section>
+
+<!-- 7. 从连接器打开 (#sheet-remote) -->
+<section class="sheet" id="sheet-remote" role="dialog" aria-modal="true" aria-labelledby="sh-remote-t">
+  <div class="sheet-h"><span id="sh-remote-t">从连接器打开</span><small id="rm-hdr-src"></small><button class="x" type="button" data-close aria-label="关闭">×</button></div>
+  <div class="sheet-b">
+    <div class="seg" id="rm-source" role="group" aria-label="远端连接器数据源" style="margin-bottom:14px">
+      <button type="button" data-src="hub" aria-pressed="false">Pinotes Hub</button>
+      <button type="button" data-src="gh-vault" aria-pressed="false">GitHub Vault</button>
+      <button type="button" data-src="gh-pr" aria-pressed="true">博客仓库</button>
+    </div>
+
+    <div id="rm-vault-box" hidden>
+      <div class="row" style="margin-bottom:8px">
+        <input class="inp mono" id="rm-vault-q" type="search" placeholder="过滤标题或路径…" autocomplete="off" spellcheck="false" style="min-height:40px">
+        <button class="pbtn compact" type="button" id="btn-rm-vault-re">刷新</button>
+      </div>
+      <div id="rm-vault-msg"></div>
+      <div id="rm-vault-list" class="sync-rlist"></div>
+    </div>
+
+    <div id="rm-blog-box">
+      <div class="fld">
+        <div class="lbl"><span>选择文章 <small id="pk-src"></small></span><button class="pk-re" type="button" id="pk-re">刷新列表</button></div>
+        <div class="pk" id="pk"></div>
+      </div>
+      <div id="rm-out"></div>
+      <details class="more" id="rm-adv">
+        <summary>高级：粘贴路径或网址</summary>
+        <div class="in">
+          <label class="lbl" for="rm-in" style="margin-top:12px">文章路径 <small>blogs/posts/…/*.md 或文章网址</small></label>
+          <div class="row">
+            <input class="inp mono" id="rm-in" type="text" placeholder="blogs/posts/toy/10pi.md" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="go">
+            <button class="pbtn primary" type="button" id="btn-rm-load">载入</button>
+          </div>
+        </div>
+      </details>
+    </div>
+  </div>
+</section>
+
+<!-- 8. 使用说明 (#sheet-help) -->
+<section class="sheet" id="sheet-help" role="dialog" aria-modal="true" aria-labelledby="sh-help-t">
+  <div class="sheet-h"><span id="sh-help-t">手势与使用说明</span><button class="x" type="button" data-close aria-label="关闭">×</button></div>
+  <div class="sheet-b help">
+    <ol>
+      <li><b>手势</b><p>信息 / 写作 / 预览支持左右滑动切换；面板标题栏下滑关闭。</p></li>
+      <li><b>连接器</b><p>顶栏状态胶囊或「设置 → 连接器」管理 Pinotes Hub、GitHub Vault（直写分支）与博客仓库 PR。</p></li>
+      <li><b>发布流程</b><p>本地与 Vault 稿件默认不公开；勾选「待发博客」并在「交付 → 待发清单与 Diff」确认后才提交 PR。</p></li>
+      <li><b>稿件与图片</b><p>右上角「稿件 → ⋯」提供远端打开、导入 .md、待发清单、图片库与归档管理。</p></li>
+    </ol>
+  </div>
+</section>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

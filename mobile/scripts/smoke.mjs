@@ -143,7 +143,8 @@ await openMore();
 const vaultEntry = await page.$("#sheet-more #app-vault");
 check("vault entry is injected into the 更多 sheet",
   !!vaultEntry && (await vaultEntry.textContent()).includes("私密库") && (await vaultEntry.isVisible()));
-await page.click('#sheet-more [data-open="token"]');
+await page.click('#sheet-more [data-open="connectors"]');
+await page.waitForSelector("#sheet-connectors.is-open");
 await page.fill("#tok-in", "github_pat_" + "x".repeat(40));
 await page.check("#tok-remember");
 await page.click("#btn-tok-save");
@@ -152,13 +153,19 @@ const sec = await page.evaluate(() => JSON.parse(Storage.prototype.getItem.call(
 check("token stored via PilogSecure, not in WebView localStorage",
   /^github_pat_/.test(sec["pilog.write.ghToken"] || "") && !(await page.evaluate(() => Object.keys(localStorage).includes("pilog.write.ghToken"))),
   JSON.stringify({ sec, session: await page.evaluate(() => sessionStorage.getItem("pilog.write.ghToken")), msg: await page.textContent("#tok-msg") }));
-await page.click("#sheet-token [data-close]");
+await page.click("#sheet-connectors [data-close]");
 
 gh.online = true;
 await openDrafts();
 await page.click('#draft-list .drow:has-text("Hello Pilog App") [data-act="open"]');
+check("loaded draft defaults to blogPublish=false", await page.evaluate(() => window.__pilogWrite.current().blogPublish === false));
 await page.click(".cta");
-await page.waitForTimeout(250);
+await page.waitForTimeout(200);
+await page.check("#deliver-cur-stage", { force: true });
+await page.click("#btn-open-publish");
+await page.waitForSelector("#sheet-publish.is-open");
+await page.waitForSelector("#pub-diff-list .diff-card");
+await page.waitForFunction(() => !document.querySelector("#btn-publish").disabled);
 await page.click("#btn-publish");
 await page.waitForSelector("#pub-out .pub-box.is-ok", { timeout: 5000 }).catch(() => {});
 const put = gh.calls.find((c) => c.m === "PUT");
@@ -168,7 +175,7 @@ check("publish writes blogs/posts/<cat>/<slug>.md on a write/ branch",
   put && put.p === "/contents/blogs/posts/toy/renamed-note.md" && /^write\//.test(put.body.branch), JSON.stringify(put));
 check("publish opens a PR into pilog", pr && pr.body.base === "pilog" && (await page.textContent("#pub-out")).includes("#99"), JSON.stringify(pr));
 gh.online = false;
-await page.click("#sheet-export [data-close]");
+await page.click("#sheet-publish [data-close]");
 
 console.log("image library");
 await openDrafts();
@@ -285,16 +292,20 @@ check("system bars follow the in-app theme toggle", (await page.evaluate(() => w
 await page.click("#sheet-more [data-close]");
 await page.waitForTimeout(300);
 await shot("6-dark-editor");
-check("piwiki / pinotes sync target is enabled", !(await page.$eval("#app-piwiki", (b) => b.disabled)));
-await page.click(".cta");
-await page.waitForTimeout(150);
-await page.click("#app-piwiki");
-await page.waitForSelector("#sheet-sync.is-open", { timeout: 3000 }).catch(() => {});
-check("clicking #app-piwiki opens #sheet-sync", await page.evaluate(() => document.querySelector("#sheet-sync").classList.contains("is-open")));
-await page.click('#sync-mode [data-m="cloud"]');
+check("legacy #app-piwiki is removed in unified connectors UI", (await page.$("#app-piwiki")) === null);
+await page.click("#status-pill");
+await page.waitForSelector("#sheet-connectors.is-open", { timeout: 3000 }).catch(() => {});
+await page.waitForTimeout(300);
+check("clicking #status-pill opens #sheet-connectors", await page.evaluate(() => document.querySelector("#sheet-connectors").classList.contains("is-open")));
+await page.locator("#card-conn-hub > summary").scrollIntoViewIfNeeded();
+await page.click("#card-conn-hub > summary");
+await page.locator("#conn-hub-on").scrollIntoViewIfNeeded();
+await page.check("#conn-hub-on");
 await page.fill("#sync-cloud-url", "/notes");
 await page.fill("#sync-cloud-tok", "pinotes_test_token_123456");
+await page.locator("#sync-remember").scrollIntoViewIfNeeded();
 await page.check("#sync-remember");
+await page.locator("#btn-sync-save").scrollIntoViewIfNeeded();
 await page.click("#btn-sync-save");
 await page.waitForTimeout(250);
 const sec2 = await page.evaluate(() => JSON.parse(Storage.prototype.getItem.call(localStorage, "__mock.sec") || "{}"));
@@ -302,7 +313,7 @@ check("cloudToken stored via PilogSecure, not in WebView localStorage",
   sec2["pilog.write.cloudToken"] === "pinotes_test_token_123456" &&
   !(await page.evaluate(() => Object.keys(localStorage).includes("pilog.write.cloudToken"))),
   JSON.stringify(sec2));
-await page.click("#sheet-sync [data-close]");
+await page.click("#sheet-connectors [data-close]");
 await page.waitForTimeout(150);
 check("no page errors", errors.length === 0, errors.join("\n"));
 

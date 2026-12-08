@@ -22,3 +22,4 @@ _deploy_test/
 /work/
 /site/
 /docs/
+config.local.json

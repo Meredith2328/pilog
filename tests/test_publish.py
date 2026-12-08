@@ -6,8 +6,8 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from build import build_site
-from publish import publish_directory
+from generator.build import build_site
+from generator.publish import publish_directory, preview_publish_diff
 
 
 def git(*args, cwd):
@@ -37,6 +37,9 @@ def main():
         git("push", "origin", "pilog", cwd=seed)
         source_status = git("status", "--porcelain", cwd=ROOT)
 
+        preview = preview_publish_diff(build=False)
+        assert preview.get("ok") is True and "files" in preview and "diff" in preview and "summary" in preview
+
         assert publish_directory(output, str(remote), "pilog", "Publish site")
         assert git("show", "pilog:docs/index.html", cwd=remote) == (output / "index.html").read_bytes()
         assert git("show", "pilog:README.md", cwd=remote) == (ROOT / "README.md").read_bytes()
@@ -49,7 +52,7 @@ def main():
         assert not publish_directory(output, str(remote), "pilog", "Publish unchanged site")
         assert git("rev-parse", "pilog", cwd=remote) == first_commit
         assert git("status", "--porcelain", cwd=ROOT) == source_status
-        print("[PASS] 实际构建产物发布成功、删除过期页面、保留部署仓库文件、重复发布不创建提交，源码目录保持不变")
+        print("[PASS] 实际构建产物发布成功、Diff 预览正常、删除过期页面、保留部署仓库文件、重复发布不创建提交，源码目录保持不变")
 
 
 if __name__ == "__main__":

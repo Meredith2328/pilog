@@ -97,7 +97,7 @@ def main() -> None:
     print("generating 100-post corpus…")
     build_corpus()
 
-    from build import build_site
+    from generator.build import build_site
 
     t0 = time.perf_counter()
     build_site(config_path=ROOT / "config.json", blog_dir=str(BLOGS), out_dir=str(OUT))

@@ -23,11 +23,11 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from util import block_external  # noqa: E402
-import serve  # noqa: E402
+from generator import server as serve  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 PORT = 8199
-WRITE = ROOT / "tools" / "write.html"
+WRITE_DIR = ROOT / "apps" / "write"
 
 srv = serve.ThreadingHTTPServer(("127.0.0.1", PORT), serve.Handler)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -59,8 +59,22 @@ class CloudHubMock:
         req = route.request
         u = urlparse(req.url)
         method = req.method
-        if u.path == "/notes/write" or u.path == "/notes/write/":
-            return route.fulfill(status=200, content_type="text/html; charset=utf-8", body=WRITE.read_text("utf-8"))
+        if u.path == "/notes/write":
+            return route.fulfill(
+                status=200,
+                content_type="text/html; charset=utf-8",
+                body=(ROOT / "docs" / "tools" / "write.html").read_bytes(),
+            )
+        if u.path.startswith("/notes/write/"):
+            rel = u.path[len("/notes/write/"):] or "index.html"
+            target = (WRITE_DIR / rel).resolve()
+            if target.is_relative_to(WRITE_DIR.resolve()) and target.is_file():
+                ctype = (
+                    "text/javascript; charset=utf-8" if target.suffix == ".js"
+                    else "text/css; charset=utf-8" if target.suffix == ".css"
+                    else "text/html; charset=utf-8"
+                )
+                return route.fulfill(status=200, content_type=ctype, body=target.read_bytes())
         if not u.path.startswith("/notes/api/v1/"):
             return route.continue_()
 
@@ -273,22 +287,28 @@ def main() -> None:
         pg2.click("#btn-drafts")
         pg2.click("#d-menu")
         pg2.click('#d-menu-pop [data-open="more"]')
-        check("更多 still has 4 .mrow + #more-sync.srow",
-              pg2.locator("#sheet-more .mrow").count() == 4 and pg2.locator("#sheet-more #more-sync.srow").count() == 1)
-        pg2.click("#more-sync")
-        pg2.wait_for_selector("#sheet-sync.is-open")
-        pg2.click('#sync-mode [data-m="cloud"]')
+        check("设置 has 3 clean .mrow rows",
+              pg2.locator("#sheet-more .mrow").count() == 3)
+        pg2.click('#sheet-more [data-open="connectors"]')
+        pg2.wait_for_selector("#sheet-connectors.is-open")
+        pg2.wait_for_timeout(300)
+        pg2.locator("#card-conn-hub > summary").scroll_into_view_if_needed()
+        pg2.click("#card-conn-hub > summary")
+        pg2.locator("#conn-hub-on").scroll_into_view_if_needed()
+        pg2.check("#conn-hub-on")
         pg2.fill("#sync-cloud-tok", hub.token)
+        pg2.locator("#btn-sync-save").scroll_into_view_if_needed()
         pg2.click("#btn-sync-save")
         pg2.wait_for_selector("#sync-msg .note.ok")
         check("Cloud Hub ping succeeded", "abc123d" in pg2.inner_text("#sync-msg"), pg2.inner_text("#sync-msg"))
 
         pg2.click("#btn-sync-pull")
-        pg2.wait_for_selector('#sync-remote-list [data-sync-open="curator/remote-seed.md"]')
-        pg2.click('#sync-remote-list [data-sync-open="curator/remote-seed.md"]')
+        pg2.wait_for_selector("#sheet-remote.is-open")
+        pg2.wait_for_selector('#rm-vault-list [data-sync-open="curator/remote-seed.md"]')
+        pg2.click('#rm-vault-list [data-sync-open="curator/remote-seed.md"]')
         pg2.wait_for_function("() => window.__pilogWrite.current().slug === 'remote-seed'")
-        check("Remote click loaded note into editor with curator category",
-              pg2.evaluate("window.__pilogWrite.current().category === 'curator'"))
+        check("Remote click loaded note into editor with curator category and blogPublish=false",
+              pg2.evaluate("() => { const c = window.__pilogWrite.current(); return c.category === 'curator' && c.blogPublish === false; }"))
 
         # New draft -> sync -> verify git blob sha matches Python git_blob_sha
         pg2.click("#btn-drafts")

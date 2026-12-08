@@ -15,7 +15,7 @@ STRESS = ROOT / ".stress"
 
 from util import block_external  # noqa: E402
 
-import serve  # noqa: E402
+from generator import server as serve  # noqa: E402
 
 srv = serve.ThreadingHTTPServer(("127.0.0.1", 8195), serve.Handler)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -162,6 +162,15 @@ def main() -> None:
         if imported.exists():
             content = imported.read_text(encoding="utf-8")
             check("imported content kept", "导入样例" in content and "missing-img" in content)
+
+        # publish preview API returns manifest & unified diff
+        pv_resp = pg.evaluate("""async () => {
+          const r = await fetch('/api/publish/preview');
+          return await r.json();
+        }""")
+        check("publish preview endpoint returns manifest & diff",
+              pv_resp.get("ok") is True and "files" in pv_resp and "diff" in pv_resp and "summary" in pv_resp,
+              repr(pv_resp)[:200])
 
         check("no page errors", not errs, "; ".join(errs))
         b.close()

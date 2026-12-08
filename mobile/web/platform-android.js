@@ -1,13 +1,7 @@
-/* pilog write — Android bridge.
-   Loaded before tools/write.html's main script, which the build defers into
-   window.__pilogMain. write.html keeps using localStorage synchronously; this
-   file reroutes a few keys underneath it:
-     - notes space: drafts stay in WebView storage and every draft is mirrored
-       to Documents/pilog/posts/<category>/<slug>.md (the durable, exportable copy);
-     - vault space: pilog.write.* keys live only in memory while unlocked and are
-       persisted as one AES-GCM blob; the key is derived from the password with
-       PBKDF2 (never stored) or released by a biometric-bound Keystore key;
-     - the GitHub token (pilog.write.ghToken) goes to Keystore-encrypted prefs. */
+/* pilog write — Android platform adapter (window.PilogPlatform).
+   Loaded cleanly before apps/write/js/main.js; provides Keystore token storage,
+   AES-GCM Vault encryption + biometric unlock, Documents/pilog/ .md mirror,
+   and native Share sheet export without regex-patching writer JS. */
 (function () {
   "use strict";
 
@@ -27,8 +21,6 @@
   var VAULT_FILE = "vault/vault.json";
   var KDF_ITER = 310000;
   var AUTOLOCK_MS = 60 * 1000;
-  /* pinotes hub replaces legacy piwiki stub via sync sheet. */
-  var PIWIKI = { repo: "pinotes-hub", base: "main", dir: "" };
 
   var S = Storage.prototype, rawGet = S.getItem, rawSet = S.setItem, rawDel = S.removeItem;
   var LS = window.localStorage, SS = window.sessionStorage;
@@ -450,16 +442,19 @@
     }
     flushVault().then(function () { toast("已移入私密库，并删除了对应的 .md 文件"); });
   }
-  function injectPiwiki() {
-    var out = $("#pub-out");
-    if (!out) return;
-    var wrap = el('<div><div class="sub">PINOTES / 知识库多端同步</div>' +
-      '<button class="pbtn primary block" type="button" id="app-piwiki"><span>打开多端同步（Obsidian / 云端 Hub）<br><small>统一 Vault 双向同步 · Keystore 加密存令牌</small></span><span class="badge">SYNC</span></button>' +
-      '<p class="note">支持同步至云服务器 <code>pinotes-hub</code> 或独立 GitHub 笔记库，与桌面端 Obsidian 及 Web 视图共用同一份 Markdown。</p></div>');
-    out.parentNode.insertBefore(wrap, out.nextSibling);
-    $("#app-piwiki").addEventListener("click", function () {
-      if (api() && typeof api().showSheet === "function") api().showSheet("sync");
-    });
+  function applyAndroidCopy() {
+    var connHdr = $("#conn-hdr-sub");
+    if (connHdr) connHdr.textContent = "KEYSTORE";
+    var dlBtnT = $("#btn-download-t");
+    if (dlBtnT) dlBtnT.textContent = "分享 / 导出 .md";
+    var localHint = $("#ex-local-hint");
+    if (localHint && localHint.firstChild && localHint.firstChild.nodeType === 3) {
+      localHint.firstChild.nodeValue = "导出后放进仓库 ";
+    }
+    var moreHint = $("#more-storage-hint");
+    if (moreHint) {
+      moreHint.innerHTML = '稿件镜像至 <code id="app-mirror-dir">Documents/pilog/</code>（私密库除外）；凭证存 Android Keystore。';
+    }
   }
   function injectHelp() {
     var help = $("#sheet-help .sheet-b");
@@ -468,13 +463,10 @@
     if (title) title.textContent = "使用说明";
     var web = $("ol", help);
     var ol = el("<ol>" +
-      "<li><b>稿件就是 .md 文件</b><p>普通稿件随写随存，同时同步到 <code>Documents/pilog/posts/分类/文件名.md</code>，带 pilog 的 front matter。在「信息」里改分类或文件名就是重命名；在「稿件 → ⋯ → 查看归档文章」里删除会一并删掉文件。</p></li>" +
-      "<li><b>滑动与整理稿件</b><p>「信息 / 写作 / 预览」之间左右滑动切换，输入中、键盘弹出时不会误触；在面板标题栏向下滑可以关闭面板。稿件面板顶部一行是「新建」、排序、搜索框和 ⋯：搜索框默认只搜标题，输入框内部最右端的「全文」按钮点亮后会同时搜正文（以及标签和目录），命中的正文段落会显示在条目里并高亮关键词，多个关键词用空格分隔；⋯ 里是「编辑线上文章」「查看归档文章」「更多设置」。每行行尾是「置顶 / 归档」；进归档列表后行尾变成「恢复 / 删除」，删除要点两次确认，右上角「←」返回全部稿件。手动排序时长按稿件行拖动调整顺序。</p></li>" +
-      "<li><b>插入图片</b><p>写作页格式栏最右边的图片图标，或「稿件 → ⋯ → 图片库」打开图片面板：可以拍照、从相册选择，或直接粘贴 / 拖入；选中图片后能裁剪、旋转、翻转和压缩，点「插入正文」会在光标处写入 <code>![[图片名]]</code>，点「设为预览图」会把首页卡片图指向它。图片存在本机图片库，App 会把它们镜像到 <code>Documents/pilog/assets/</code>；发布 PR 时会自动上传到 <code>blogs/assets/</code>。私密库里的稿件不支持图片。</p></li>" +
-      "<li><b>更多设置</b><p>「稿件 → ⋯ → 更多设置」里有「导入 .md」「GitHub 令牌」「外观」「私密库」「多端同步」和「使用说明」。</p></li>" +
-      "<li><b>私密库</b><p>「更多设置 → 私密库」，第一次设置密码。内容只以加密形式存在 App 私有目录，不生成 .md 文件；右上角锁形按钮立即上锁，离开 App 1 分钟也会自动上锁。解锁后可开启指纹解锁、修改密码，或把普通稿件移入。</p></li>" +
-      "<li><b>更多设置 → GitHub 令牌</b><p>粘贴只授权 <code>Meredith2328/pilog</code> 的 fine-grained token（Contents 与 Pull requests 读写），令牌由 Android Keystore 加密保存。之后「导出 → 发布（开 PR）」会新建 <code>write/日期-文件名</code> 分支并开 PR 到 <code>pilog</code>，在 GitHub 上审阅后手动合并。</p></li>" +
-      "<li><b>多端同步与导出</b><p>在「更多设置 → 多端同步」或导出页配置云端 Hub / GitHub 笔记库，即可与桌面 Obsidian 及 Web 视图双向同步同一份 Markdown（令牌同样走 Keystore 加密）；也可通过「导出 → 分享 / 导出 .md」或 USB 拷贝 <code>Documents/pilog/posts/</code>。</p></li>" +
+      "<li><b>本地 .md 文件</b><p>普通稿件镜像至 <code>Documents/pilog/posts/</code>；在「信息」改分类或文件名即重命名；归档后删除会同步删文件。</p></li>" +
+      "<li><b>连接器与 Keystore</b><p>在状态胶囊或「设置 → 连接器」管理 Pinotes Hub、GitHub Vault（直写分支）与博客仓库 PR，凭证存 Android Keystore。</p></li>" +
+      "<li><b>发布前 Diff 确认</b><p>本地与 Vault 稿件默认不公开；勾选「待发博客」并在「交付 → 待发清单与 Diff」确认后才提交 PR。</p></li>" +
+      "<li><b>手势、图片与私密库</b><p>信息 / 写作 / 预览支持左右滑动；标题栏下滑关闭面板。图片镜像至 <code>Documents/pilog/assets/</code>；私密库禁用云端与博客连接器。</p></li>" +
       "</ol>");
     if (web) web.replaceWith(ol); else help.insertBefore(ol, help.firstChild);
   }
@@ -579,24 +571,25 @@
   });
   window.addEventListener("pagehide", function () { if (vaultMem) flushVault(); });
 
-  function boot() {
-    /* the token is only read lazily by the publish UI, so a slow Keystore must not hold up the editor */
-    var pre = Promise.race([loadToken(), new Promise(function (r) { setTimeout(r, 1500); })]);
-    syncTheme();
-    var ready = space === "vault" ? pre.then(gate) : pre;
-    ready.then(function () {
-      window.__pilogMain();
-      if (space === "vault") injectVaultUi(); else { injectNotesUi(); reconcileMirror(); }
-      injectPiwiki();
+  window.PilogPlatform = {
+    isNative: true,
+    beforeBoot: function () {
+      var pre = Promise.race([loadToken(), new Promise(function (r) { setTimeout(r, 1500); })]);
+      syncTheme();
+      return (space === "vault" ? pre.then(gate) : pre).catch(function (e) {
+        markReady();
+        console.error(e);
+        toast("启动失败：" + (e && e.message || e));
+        throw e;
+      });
+    },
+    afterBoot: function () {
+      if (space === "vault") injectVaultUi();
+      else { injectNotesUi(); reconcileMirror(); }
+      applyAndroidCopy();
       injectHelp();
       showMirrorDir();
       markReady();
-    }).catch(function (e) {
-      markReady();
-      console.error(e);
-      toast("启动失败：" + (e && e.message || e));
-    });
-  }
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
-  else boot();
+    }
+  };
 })();

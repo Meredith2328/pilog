@@ -49,6 +49,7 @@ from generator.markdownx import (
 )
 from generator.rss import build_rss
 from generator.utils import rel_output, root_prefix
+from generator.writer_bundle import ship_writer
 
 
 SVG_ICONS = {
@@ -284,32 +285,11 @@ def _check_og_images(out_root: Path, site_url: str) -> list:
     return missing
 
 
-def ship_writer(root: Path, out_root: Path, base_path: str = "") -> list:
-    """Copy the single-file mobile writer into the site so GitHub Pages serves
-    it at /write/ (and /tools/write.html, the path the dev server also knows).
-    The page is static: publishing uses a token the owner pastes on their own
-    device, so nothing secret is ever part of the build."""
-    src = root / "tools" / "write.html"
-    if not src.is_file():
-        return []
-    html = src.read_text(encoding="utf-8")
-    prefix = (base_path or "").rstrip("/") + "/"
-    if prefix != "/":
-        html = html.replace('href="/css/', f'href="{prefix}css/')
-    written = []
-    for rel in ("write/index.html", "tools/write.html"):
-        dst = out_root / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_text(html, encoding="utf-8")
-        written.append(dst)
-    return written
-
-
 def writer_edit_path(root: Path, blog_root: Path, post) -> str:
     """Repo-relative source path (blogs/posts/….md) the writer loads for the
     post's 编辑 link; empty when the blog dir is outside the repo or the
     writer is not part of the build."""
-    if not (root / "tools" / "write.html").is_file():
+    if not (root / "apps" / "write" / "index.html").is_file():
         return ""
     try:
         return (Path(blog_root).resolve() / (post.rel + ".md")).relative_to(root.resolve()).as_posix()
@@ -657,7 +637,7 @@ def build_site(
 
     # 4. templates
     env = Environment(
-        loader=FileSystemLoader(Path(__file__).parent / "generator" / "templates"),
+        loader=FileSystemLoader(Path(__file__).resolve().parent / "templates"),
         autoescape=True,
     )
     site_vars = {**cfg.site, "base_path": cfg.base_path}
@@ -823,12 +803,24 @@ def build_site(
     page_404.write_text(str(soup_404), encoding="utf-8")
 
     # 5. static assets + blog assets + dino
-    static_src = Path(__file__).parent / "generator" / "static"
+    static_src = Path(__file__).resolve().parent / "static"
     # Windows sometimes pins recently-edited files in a user-mapped section
     # (WinError 1224), which makes copies fail transiently; retry idempotently
     for attempt in range(4):
         try:
-            shutil.copytree(static_src, out_root, dirs_exist_ok=True)
+            shutil.copytree(
+                static_src,
+                out_root,
+                dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns("partials"),
+            )
+            partials = sorted((static_src / "css" / "partials").glob("*.css"))
+            if partials:
+                (out_root / "css").mkdir(parents=True, exist_ok=True)
+                (out_root / "css" / "style.css").write_text(
+                    "\n".join(p.read_text(encoding="utf-8") for p in partials),
+                    encoding="utf-8",
+                )
             sync_tree(blog_root / "assets", out_root / "assets")
             assets.copy_all(log)
             break

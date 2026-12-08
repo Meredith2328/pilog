@@ -101,7 +101,7 @@ def test_gif_thumbnail_keeps_animation() -> None:
 def test_hidden_posts_feature_hero_and_nojekyll() -> None:
     from PIL import Image
 
-    from build import build_site
+    from generator.build import build_site
 
     blog = TMP / "blogs2"
     out = TMP / "out2"
@@ -172,7 +172,7 @@ def test_hidden_posts_feature_hero_and_nojekyll() -> None:
 def test_long_post_chapter_paging() -> None:
     import json
 
-    from build import build_site
+    from generator.build import build_site
 
     blog = TMP / "blogs3"
     out = TMP / "out3"
@@ -219,7 +219,7 @@ def test_long_post_chapter_paging() -> None:
 
 
 def test_obsidian_callouts() -> None:
-    from build import build_site
+    from generator.build import build_site
 
     blog = TMP / "blogs4"
     out = TMP / "out4"
