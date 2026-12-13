@@ -585,7 +585,11 @@
     },
     afterBoot: function () {
       if (space === "vault") injectVaultUi();
-      else { injectNotesUi(); reconcileMirror(); }
+      else {
+        injectNotesUi();
+        reconcileMirror();
+        if (isNative && window.PilogVoice) window.PilogVoice(api(), P.VoiceInput, P.PilogSpeech);
+      }
       applyAndroidCopy();
       injectHelp();
       showMirrorDir();

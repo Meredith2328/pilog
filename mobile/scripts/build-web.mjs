@@ -25,7 +25,7 @@ if (!html.includes(fontLink)) {
 }
 html = html.replace(
   fontLink,
-  '<link rel="stylesheet" href="css/fonts.css">\n<link rel="stylesheet" href="native.css">\n<script src="platform-android.js"></script>'
+  '<link rel="stylesheet" href="css/fonts.css">\n<link rel="stylesheet" href="native.css">\n<script src="platform-android.js"></script>\n<script src="voice-android.js"></script>'
 );
 
 rmSync(out, { recursive: true, force: true });

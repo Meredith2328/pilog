@@ -50,9 +50,29 @@ const fakeCapacitor = () => {
     ready: async () => { window.__nativeReady = (window.__nativeReady || 0) + 1; }
   };
   window.__shared = [];
+  window.__voiceCalls = [];
+  let voiceConfig = { configured: false, region: "cn" };
+  const input = { recognize: async (o) => {
+    window.__voiceCalls.push({ method: "recognize", ...o });
+    return window.__voiceCancel ? { cancelled: true } : { text: "听写文字" };
+  } };
+  const speech = {
+    status: async () => voiceConfig,
+    configure: async ({ region }) => (voiceConfig = { configured: true, region }),
+    clear: async () => (voiceConfig = { configured: false, region: "cn" }),
+    speak: (o) => {
+      window.__voiceCalls.push({ method: "speak", ...o });
+      if (window.__voiceHold) return new Promise((r) => { window.__voiceFinish = r; });
+      return Promise.resolve({ stopped: false });
+    },
+    stop: async () => {
+      window.__voiceCalls.push({ method: "stop" });
+      if (window.__voiceFinish) window.__voiceFinish({ stopped: true });
+    }
+  };
   window.Capacitor = {
     isNativePlatform: () => true,
-    Plugins: { Filesystem: fs, PilogSecure: sec, Share: { share: async (o) => { window.__shared.push(o); } } }
+    Plugins: { VoiceInput: input, PilogSpeech: speech, Filesystem: fs, PilogSecure: sec, Share: { share: async (o) => { window.__shared.push(o); } } }
   };
 };
 
@@ -98,6 +118,57 @@ const openMore = async () => {
 console.log("notes space");
 await page.goto(url);
 await page.waitForSelector("#f-body");
+console.log("voice controls");
+await page.fill("#f-body", "前缀后缀");
+await page.$eval("#f-body", (e) => e.setSelectionRange(2, 2));
+await page.click("#voice-input");
+await page.waitForFunction(() => document.querySelector("#f-body").value === "前缀听写文字后缀");
+await page.evaluate(() => { window.__voiceCancel = true; });
+await page.click("#voice-input");
+check("cancelled dictation keeps draft unchanged", await page.inputValue("#f-body") === "前缀听写文字后缀");
+await page.fill("#f-body", "## 系统朗读");
+await page.$eval("#f-body", (e) => e.setSelectionRange(0, 0));
+await page.evaluate(() => { window.__voiceHold = true; });
+await page.click("#voice-read");
+await page.waitForFunction(() => document.querySelector("#voice-read").textContent === "停止");
+await page.click("#voice-read");
+await page.waitForFunction(() => document.querySelector("#voice-read").textContent === "朗读");
+let voiceCalls = await page.evaluate(() => window.__voiceCalls);
+check("system TTS reads plain text and supports stop",
+  voiceCalls.some((x) => x.method === "speak" && x.provider === "system" && x.text === "系统朗读") &&
+  voiceCalls.some((x) => x.method === "stop"));
+await page.evaluate(() => { window.__voiceHold = false; });
+await openDrafts();
+await openMore();
+await page.click("#voice-settings");
+await page.selectOption("#voice-provider", "minimax");
+await page.selectOption("#voice-region", "global");
+await page.fill("#voice-key", "fake-test-key-not-a-real-secret");
+await page.click("#voice-save");
+await page.waitForFunction(() => document.querySelector("#voice-msg").textContent === "已保存");
+check("MiniMax credentials not kept in the DOM or browser storage",
+  (await page.inputValue("#voice-key")) === "" &&
+  await page.evaluate(() => !JSON.stringify(localStorage).includes("fake-test-key")));
+await page.click("#sheet-voice [data-close]");
+await page.waitForSelector("#sheet-voice.is-open", { state: "detached" });
+await page.evaluate(() => { window.confirm = () => false; });
+await page.click("#voice-read");
+check("declining consent sends no MiniMax request",
+  !(await page.evaluate(() => window.__voiceCalls.some((x) => x.provider === "minimax"))));
+await page.evaluate(() => { window.confirm = () => true; });
+await page.click("#voice-read");
+await page.waitForFunction(() => window.__voiceCalls.some((x) => x.provider === "minimax" && x.cloudConsent));
+await page.fill("#f-body", "勿发送   正文");
+await page.$eval("#f-body", (e) => e.setSelectionRange(3, 6));
+await page.click("#voice-read");
+check("selecting only whitespace does not send the whole draft",
+  (await page.evaluate(() => window.__voiceCalls.filter((x) => x.provider === "minimax").length)) === 1);
+await page.fill("#f-body", "长".repeat(501));
+await page.$eval("#f-body", (e) => e.setSelectionRange(0, 0));
+await page.click("#voice-read");
+check("over-limit MiniMax text is not sent",
+  (await page.evaluate(() => window.__voiceCalls.filter((x) => x.provider === "minimax").length)) === 1);
+await page.fill("#f-body", "");
 await page.fill("#f-title", "Hello Pilog App");
 await page.fill("#f-body", "## 小标题\n\n正文 **加粗**。");
 await settle();
@@ -227,6 +298,7 @@ await page.fill("#vg-pw2", "correct horse");
 await page.click("#vg-go");
 await page.waitForSelector(".vgate", { state: "detached" });
 check("vault opens with its own empty draft list", (await page.inputValue("#f-body")) === "");
+check("vault never exposes voice controls", (await page.locator("#voice-input, #voice-read, #voice-settings").count()) === 0);
 await page.fill("#f-title", "Secret diary");
 await page.fill("#f-body", "SECRET-PLAINTEXT-42");
 await settle();

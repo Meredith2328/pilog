@@ -27,6 +27,8 @@ public class MainActivity extends BridgeActivity {
         webReady = false;
         splash.setKeepOnScreenCondition(() -> !webReady && SystemClock.uptimeMillis() - start < SPLASH_MAX_MS);
         registerPlugin(PilogSecurePlugin.class);
+        registerPlugin(VoiceInputPlugin.class);
+        registerPlugin(PilogSpeechPlugin.class);
         super.onCreate(savedInstanceState);
         PilogSecurePlugin.applySavedTheme(this, getBridge().getWebView());
         exitToast = Toast.makeText(this, R.string.press_back_again_to_exit, Toast.LENGTH_SHORT);

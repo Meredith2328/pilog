@@ -2,6 +2,7 @@
   "appId": "io.github.meredith2328.pilogwrite",
   "appName": "pilog write",
   "webDir": "www",
+  "loggingBehavior": "none",
   "android": {
     "allowMixedContent": false
   }

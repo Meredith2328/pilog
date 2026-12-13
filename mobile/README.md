@@ -82,6 +82,13 @@ export all notes, uninstall that version, and install the fixed-key APK.
   change its category or file name in 信息. To delete one, archive it first
   (归档 on its row), open ⋯ → 查看归档文章, and tap 删除 there (it asks twice);
   to open an existing file, use ⋯ → 更多设置 → 导入 .md.
+- **语音**：正文标题下方的「听写」调用安卓系统语音服务，将识别结果插入光标处；
+  支持中文、英文和日文，识别是否联网取决于手机上的服务。「朗读」优先读选中的正文，
+  未选中则读整篇正文，点「停止」可结束。默认使用已安装的安卓离线语音，不配置订阅也能用。
+  在「更多设置 → 语音设置」可选 MiniMax，选择账户区域，填入支持语音合成的
+  [MiniMax API 平台订阅 Key](https://platform.minimax.io/subscribe/token-plan) 和可选音色 ID。
+  MiniMax 单次最多 500 字；每次发送文字前会确认，且可能使用订阅额度。
+  Key 只在本机用 Android Keystore 加密保存，不进笔记或同步；私密库不启用语音。
 - **Export**: 导出 → 分享 / 导出 .md opens the Android share sheet.
 - **PC sync**: plug in over USB and copy `Documents/pilog/posts/` into the repo's
   `blogs/posts/`. This is a one-way copy; there is no sync engine.
