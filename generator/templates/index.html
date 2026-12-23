@@ -127,22 +127,33 @@
 </section>
 
 <section class="view-pane" id="view-graph" data-pane="graph" hidden>
-  <div class="pane-head">
+  <div class="pane-head graph-pane-head">
     <h2 class="pane-title">图谱视图</h2>
     <div class="graph-toolbar">
-      <span class="graph-stats" id="graph-stats"></span>
+      <div class="graph-mode-group" role="tablist" aria-label="图谱视角">
+        <button class="pixel-btn is-on" type="button" id="graph-mode-all" data-graph-mode="all" role="tab" aria-selected="true">全站星图</button>
+        <button class="pixel-btn" type="button" id="graph-mode-refs" data-graph-mode="refs" role="tab" aria-selected="false">纯引用网</button>
+      </div>
+      <div class="graph-search-box">
+        <input class="graph-search-input" id="graph-search" type="search" placeholder="定位文章 / 目录…" autocomplete="off" aria-label="图谱内定位节点">
+        <div class="graph-search-results" id="graph-search-results" hidden></div>
+      </div>
       <button class="pixel-btn" type="button" id="graph-expand-all">展开全部</button>
       <button class="pixel-btn" type="button" id="graph-collapse-all">折叠全部</button>
+      <button class="pixel-btn is-on" type="button" id="graph-hubs" title="过滤出链极多的总览索引页（如总目录），减少星爆连线">过滤总览</button>
       <button class="pixel-btn is-on" type="button" id="graph-snake">贪吃蛇 开</button>
       <button class="pixel-btn" type="button" id="graph-fit">适应视图</button>
     </div>
   </div>
-  <div class="graph-legend">
-    <span class="legend-item"><i class="legend-line legend-hierarchy"></i>目录层级</span>
-    <span class="legend-item"><i class="legend-line legend-ref"></i>引用关系</span>
-    <span class="legend-item"><i class="legend-node legend-post"></i>文章</span>
-    <span class="legend-item"><i class="legend-node legend-dir"></i>目录</span>
-    <span class="legend-item"><i class="legend-node legend-highlight"></i>高亮文章</span>
+  <div class="graph-meta-row">
+    <span class="graph-stats" id="graph-stats"></span>
+    <div class="graph-legend">
+      <span class="legend-item"><i class="legend-line legend-hierarchy"></i>目录层级</span>
+      <span class="legend-item"><i class="legend-line legend-ref"></i>引用关系</span>
+      <span class="legend-item"><i class="legend-node legend-post"></i>文章（大小=连接度）</span>
+      <span class="legend-item"><i class="legend-node legend-dir"></i>目录</span>
+      <span class="legend-item"><i class="legend-node legend-highlight"></i>高亮文章</span>
+    </div>
   </div>
   <div class="graph-wrap" id="graph-wrap">
     <svg id="graph-svg" role="img" aria-label="博客关系图谱"></svg>
@@ -150,6 +161,7 @@
       <span class="graph-loading-px" aria-hidden="true"></span>
       <span class="graph-loading-text" id="site-graph-loading-text">加载图谱中…</span>
     </div>
+    <aside class="graph-inspector" id="graph-inspector" aria-label="节点详情预览" hidden></aside>
     <div class="graph-controls" id="graph-controls" aria-label="图谱导航控件">
       <div class="graph-zoom-row">
         <button class="graph-ctrl-btn" id="graph-zoom-in" type="button" aria-label="放大" title="放大">
@@ -179,7 +191,7 @@
       </div>
     </div>
     <div class="graph-tip" id="graph-tip" hidden></div>
-    <div class="graph-hint">右上角滑条缩放/方向键移动 · 拖拽节点 · 单击目录折叠 · 点击文章跳转</div>
+    <div class="graph-hint">滚轮缩放 · 拖拽画布/节点 · 单击目录折叠 · 单击文章预览 / 双击打开 · 长按锁定邻域</div>
   </div>
   <script type="application/json" id="graph-data" data-root="{{ root }}"
           data-collapse="{{ collapse_threshold }}"></script>

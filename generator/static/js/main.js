@@ -469,10 +469,20 @@
     syncChips();
     renderSelected();
     applyFilters();
+    var graphCount =
+      window.pilogGraph && window.pilogGraph.setTagFilter
+        ? window.pilogGraph.setTagFilter(Object.keys(filterState.tags))
+        : null;
     if (adding) {
       var view = currentView();
-      if (view === "tree" || view === "graph") {
+      if (view === "tree") {
         showFilterHint("已选中筛选「#" + tag + "」，在卡片视图生效", anchor || null);
+      } else if (view === "graph") {
+        var msg =
+          typeof graphCount === "number"
+            ? "已在图谱高亮「#" + tag + "」（" + graphCount + " 篇），并同步筛选卡片视图"
+            : "已选中筛选「#" + tag + "」，在卡片视图生效";
+        showFilterHint(msg, anchor || null);
       }
     }
   }
@@ -622,6 +632,9 @@
       syncChips();
       renderSelected();
       applyFilters();
+      if (window.pilogGraph && window.pilogGraph.setTagFilter) {
+        window.pilogGraph.setTagFilter([]);
+      }
     }
     activateView(defaultView(), false);
   }

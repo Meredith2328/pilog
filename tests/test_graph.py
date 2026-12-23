@@ -75,12 +75,40 @@ def main() -> None:
         sel = page.evaluate("window.getSelection().toString().length")
         ok &= check("drag leaves no text selected", sel == 0, f"selected={sel} chars")
 
-        # 2. bigger nodes: post rects wider than before (>110px)
-        widths = page.eval_on_selector_all(
-            ".graph-node[data-id^='posts/'] > rect",
-            "els => els.map(e => parseFloat(e.getAttribute('width')))")
-        ok &= check("post/dir nodes bigger", widths and all(w >= 110 for w in widths),
-                    str(widths)[:120])
+        # 2. pixel constellation geometry: dir pills wide (>=100px),
+        #    post gems compact (12-30px), and zero overlapping nodes
+        geom = page.evaluate("""
+            () => {
+              const items = [...document.querySelectorAll('.graph-node')].map(g => {
+                const r = g.querySelector(':scope > rect');
+                const b = r.getBoundingClientRect();
+                const isPost = !!g.querySelector('.graph-node-label');
+                return {
+                  id: g.dataset.id,
+                  isPost,
+                  w: parseFloat(r.getAttribute('width')),
+                  l: b.left, r: b.right, t: b.top, b: b.bottom
+                };
+              });
+              let overlaps = 0;
+              for (let i = 0; i < items.length; i++) {
+                for (let j = i + 1; j < items.length; j++) {
+                  const a = items[i], b = items[j];
+                  if (a.l < b.r - 1 && a.r > b.l + 1 && a.t < b.b - 1 && a.b > b.t + 1) overlaps++;
+                }
+              }
+              return {
+                dirWidths: items.filter(x => !x.isPost && x.id).map(x => x.w),
+                postWidths: items.filter(x => x.isPost).map(x => x.w),
+                overlaps
+              };
+            }
+        """)
+        ok &= check("dir pills wide & post gems compact",
+                    bool(geom["dirWidths"] and all(w >= 100 for w in geom["dirWidths"])
+                         and geom["postWidths"] and all(12 <= w <= 30 for w in geom["postWidths"])),
+                    str(geom)[:160])
+        ok &= check("no overlapping graph nodes", geom["overlaps"] == 0, f"overlaps={geom['overlaps']}")
 
         # 3. long title truncated with '...'
         labels = page.eval_on_selector_all(".graph-node text", "els => els.map(e => e.textContent)")
