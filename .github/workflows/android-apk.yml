@@ -1,22 +1,16 @@
 name: Build Android APK
 
 on:
-  push:
-    paths:
-      - 'mobile/**'
-      - 'apps/write/**'
-      - 'generator/static/css/fonts.css'
-      - 'generator/static/fonts/**'
-      - '.github/workflows/android-apk.yml'
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
     env:
+      PILOG_SIGNING_CHANNEL: github
       PILOG_ANDROID_KEYSTORE: ${{ github.workspace }}/mobile/.signing/pilog.keystore
     steps:
       - uses: actions/checkout@v6
@@ -59,8 +53,6 @@ jobs:
           VER=$(node -p "require('./mobile/package.json').version")
           ASSET="pilog-write-${VER}.apk"
           cp mobile/android/app/build/outputs/apk/release/app-release.apk "${ASSET}"
-          echo "version=${VER}" >> "$GITHUB_OUTPUT"
-          echo "tag=write-v${VER}" >> "$GITHUB_OUTPUT"
           echo "asset=${ASSET}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v7
@@ -70,22 +62,4 @@ jobs:
             mobile/android/app/build/outputs/apk/release/app-release.apk
             ${{ steps.meta.outputs.asset }}
           if-no-files-found: error
-          retention-days: 90
-
-      - name: Sync GitHub Release
-        if: github.ref == 'refs/heads/pilog'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.meta.outputs.tag }}
-          VER: ${{ steps.meta.outputs.version }}
-          ASSET: ${{ steps.meta.outputs.asset }}
-        run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$ASSET" --clobber
-          else
-            gh release create "$TAG" "$ASSET" \
-              --target "$GITHUB_SHA" \
-              --title "pilog write ${VER}（Android APK）" \
-              --notes "由 GitHub Actions 自动签名构建的 pilog write v${VER} Android APK，可直接覆盖升级。" \
-              --latest
-          fi
+          retention-days: 30

@@ -41,7 +41,9 @@ export function initStore(domRefs) {
     state.body = domRefs.body || null;
   }
   state.index = store.get("index") || { active: null, ids: [] };
-  if (!Array.isArray(state.index.ids)) state.index.ids = [];
+  const ids = Array.isArray(state.index.ids) ? state.index.ids : [];
+  state.index.ids = [...new Set(ids)];
+  if (ids.length !== state.index.ids.length) writeIndex();
   const savedPrefs = store.get("prefs") || {};
   state.prefs = Object.assign({}, PREFS_DEFAULT, savedPrefs);
 
@@ -67,6 +69,9 @@ export function loadDraft(id) {
     if (d[k] === undefined) d[k] = base[k];
   }
   d.blogPublish = !!d.blogPublish;
+  const isPinned = !!(d.pin || d.pinned);
+  d.pin = isPinned;
+  d.pinned = isPinned;
   if (d.sortRank == null || !isFinite(d.sortRank)) d.sortRank = -d.created;
   return d;
 }
@@ -139,6 +144,7 @@ export function saveNow() {
 export function touch() {
   if (!state.cur) return;
   state.cur.updated = Date.now();
+  if (state.cur.vault) state.cur.syncDirty = true;
   state.dirty = true;
   setSave("dirty", "编辑中");
   clearTimeout(state.saveTimer);
@@ -159,6 +165,20 @@ export function persistDraft(d) {
       writeIndex();
     }
   }
+}
+
+// Recovery copies have their own filename, no publish target and no sync binding.
+// Store the copy before replacing the original so a quota error aborts the refresh.
+export function archiveLocalCopy(d, path, keepId = false) {
+  const id = keepId ? d.id : blankDraft(true).id;
+  const copy = { ...d, id, backupOf: path, slug: "recovery-" + id, archived: true,
+    blogPublish: false, src: null, pub: null, vault: null, syncDirty: false };
+  store.set("d." + id, copy);
+  if (!state.index.ids.includes(id)) {
+    state.index.ids.push(id);
+    writeIndex();
+  }
+  return copy;
 }
 
 export function removeDraft(id) {

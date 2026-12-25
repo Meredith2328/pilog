@@ -24,6 +24,13 @@ let _bodyCaretTimer = 0;
 let _bodyInputSnapshot = null;
 let _bodyCompositionSnapshot = null;
 let _fixingBodyInput = false;
+let _edHooks = {
+  onEditDone: function () {},
+};
+
+export function registerEditorHooks(hooks) {
+  Object.assign(_edHooks, hooks || {});
+}
 
 export function syncStageUi(refreshPublishSheet) {
   const cur = state.cur;
@@ -557,6 +564,7 @@ export function bindEditor() {
       const k = el.dataset.f;
       if (!state.cur) return;
       state.cur[k] = el.type === "checkbox" ? el.checked : el.value;
+      if (k === "pin") state.cur.pinned = !!state.cur.pin;
       if (k === "time") state.cur.sec = "";
       if (k === "title") fields.forEach(function (o) { if (o !== el && o.dataset.f === "title") o.value = el.value; });
       if (k === "blogPublish") syncStageUi();
@@ -781,7 +789,19 @@ export function bindEditor() {
   $("#btn-fmt-img").addEventListener("pointerdown", function (e) { e.preventDefault(); });
   $("#btn-fmt-img").addEventListener("click", function () { openImages(); });
   $("#btn-done").addEventListener("pointerdown", function (e) { e.preventDefault(); });
-  $("#btn-done").addEventListener("click", function () { if (body) body.blur(); saveNow(); });
+  $("#btn-done").addEventListener("click", function () {
+    if (body) body.blur();
+    saveNow();
+    _edHooks.onEditDone("done");
+  });
+  function onDesktopBlur() {
+    if (_edCoarse.matches || getPlatform().isNative) return;
+    saveNow();
+    _edHooks.onEditDone("blur");
+  }
+  if (body) body.addEventListener("blur", onDesktopBlur);
+  const titleEl = $("#f-title");
+  if (titleEl) titleEl.addEventListener("blur", onDesktopBlur);
 
   const vv = window.visualViewport;
   if (vv) { vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); }
@@ -911,6 +931,7 @@ export function bindEditor() {
       e.preventDefault();
       state.dirty = true;
       saveNow();
+      _edHooks.onEditDone("save");
       toast("已保存到本机 " + clock(state.cur.updated));
     }
   });

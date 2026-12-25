@@ -1,6 +1,10 @@
 package io.github.meredith2328.pilogwrite;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Environment;
+import android.provider.Settings;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
@@ -49,6 +53,28 @@ import javax.crypto.spec.GCMParameterSpec;
  */
 @CapacitorPlugin(name = "PilogSecure")
 public class PilogSecurePlugin extends Plugin {
+
+    @PluginMethod
+    public void storageStatus(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("sdk", Build.VERSION.SDK_INT);
+        result.put("allFiles", Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager());
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void requestAllFiles(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
+            try {
+                getActivity().startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:" + getContext().getPackageName())));
+            } catch (RuntimeException e) {
+                call.reject("无法打开系统文件权限设置", e);
+                return;
+            }
+        }
+        call.resolve();
+    }
 
     private static final String STORE = "AndroidKeyStore";
     private static final String PREFS = "pilog.secure";

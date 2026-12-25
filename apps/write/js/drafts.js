@@ -1,9 +1,9 @@
 import { SORTS } from "./constants.js";
 import { $, $$, esc, relTime, toast } from "./utils.js";
-import { catOf, parseFile, blankDraft } from "./frontmatter.js";
+import { catOf, cleanCat, cleanSlug, pathOf, buildFile, parseFile, blankDraft } from "./frontmatter.js";
 import { firstHeading, proseCount } from "./markdown.js";
 import {
-  store, state, isBlank, loadDraft, allDrafts, writeIndex, persistDraft, removeDraft, saveNow, setSave,
+  store, state, isBlank, loadDraft, allDrafts, allLiveDrafts, archiveLocalCopy, writeIndex, persistDraft, removeDraft, saveNow, setSave,
 } from "./store.js";
 
 let _suppressClick = false;
@@ -20,6 +20,10 @@ let _dfHooks = {
   renderMoreSummary: function () {},
   syncThemeBtn: function () {},
   syncStageUi: function () {},
+  onDraftChanged: function () {},
+  onBatchDone: function () {},
+  onActiveUpdated: function () {},
+  onDraftLeave: function () {},
 };
 
 export function registerDraftHooks(hooks) {
@@ -64,7 +68,7 @@ function sortCmp() {
 }
 
 function isSticky(d) {
-  return !!d.pinned && !d.archived;
+  return !!(d.pinned || d.pin) && !d.archived;
 }
 
 function draftMatches(d, q) {
@@ -171,32 +175,36 @@ function syncDraftTools() {
   if (isArch) setMenu(false);
 }
 
-function draftBadges(d, active) {
+function draftBadges(d, active, queued) {
   return (active ? '<span class="badge ink">编辑中</span>' : "") +
     (d.blogPublish ? '<span class="badge hl">待发布</span>' : "") +
     (d.src ? '<span class="badge">线上</span>' : "") +
-    (d.vault && d.vault.sha ? '<span class="badge">已同步</span>' : "") +
+    (d.backupOf ? '<span class="badge hl">本机副本</span>' :
+      d.vault && d.vault.conflict ? '<span class="badge hl">待解决</span>' :
+      queued || d.syncDirty ? '<span class="badge">待同步</span>' :
+      d.vault && d.vault.sha ? '<span class="badge">已同步</span>' : "") +
     (d.draft ? '<span class="badge">DRAFT</span>' : "") +
     (d.exported && d.exported >= d.updated ? '<span class="badge">已导出</span>' : "") +
     (d.pub && d.pub.number ? '<span class="badge">PR #' + esc(d.pub.number) + "</span>" : "");
 }
 
-function draftRow(d) {
+function draftRow(d, showFile, queued) {
   const t = draftTitle(d);
   const active = !!state.cur && state.cur.id === d.id;
   const arch = state.prefs.filter === "archived";
+  const isPinned = !!(d.pinned || d.pin);
   const btns = arch
     ? '<button class="drow-pin" type="button" data-act="restore" aria-label="恢复到全部稿件">恢复</button>' +
       '<button class="drow-arc is-danger" type="button" data-act="del" aria-label="删除">删除</button>'
-    : '<button class="drow-pin' + (d.pinned ? " is-on" : "") + '" type="button" data-act="pin" aria-label="' +
-        (d.pinned ? "取消置顶" : "置顶") + '">' + (d.pinned ? "取消置顶" : "置顶") + "</button>" +
+    : '<button class="drow-pin' + (isPinned ? " is-on" : "") + '" type="button" data-act="pin" aria-label="' +
+        (isPinned ? "取消置顶" : "置顶") + '">' + (isPinned ? "取消置顶" : "置顶") + "</button>" +
       '<button class="drow-arc" type="button" data-act="archive" aria-label="归档">归档</button>';
-  return '<div class="drow' + (active ? " is-active" : "") + (d.pinned && !arch ? " is-pinned" : "") +
+  return '<div class="drow' + (active ? " is-active" : "") + (isPinned && !arch ? " is-pinned" : "") +
     '" data-id="' + esc(d.id) + '">' +
     '<button class="drow-main" type="button" data-act="open">' +
     '<span class="drow-t' + (t ? "" : " is-empty") + '">' + esc(t || "无标题稿件") + "</span>" +
-    '<span class="drow-m"><span>posts/' + esc(catOf(d)) + "</span><span>" + proseCount(d.body) + " 字</span><span>" +
-    relTime(d.updated) + "</span>" + draftBadges(d, active) + "</span>" + draftSnippet(d, _searchQ) + "</button>" + btns + "</div>";
+    '<span class="drow-m"><span>posts/' + esc(catOf(d)) + (showFile ? "/" + esc(pathOf(d).split("/").pop()) : "") + "</span><span>" + proseCount(d.body) + " 字</span><span>" +
+    relTime(d.updated) + "</span>" + draftBadges(d, active, queued) + "</span>" + draftSnippet(d, _searchQ) + "</button>" + btns + "</div>";
 }
 
 export function renderDrafts() {
@@ -204,7 +212,7 @@ export function renderDrafts() {
   const list = visibleDrafts();
   const all = allDrafts();
   const arch = all.filter(function (d) { return d.archived; }).length;
-  const sticky = all.filter(function (d) { return d.pinned && !d.archived; }).length;
+  const sticky = all.filter(function (d) { return isSticky(d); }).length;
   const clear = $("#d-search-clear");
   if (clear) clear.hidden = !_searchQ;
   $("#drafts-sub").textContent = _searchQ
@@ -219,14 +227,19 @@ export function renderDrafts() {
     $("#draft-list").innerHTML = '<p class="note">' + hint + "</p>";
     return;
   }
-  $("#draft-list").innerHTML = list.map(draftRow).join("");
+  const queue = store.get("syncQueue") || {};
+  const counts = new Map();
+  for (const d of list) counts.set(draftTitle(d), (counts.get(draftTitle(d)) || 0) + 1);
+  $("#draft-list").innerHTML = list.map(d => draftRow(d, counts.get(draftTitle(d)) > 1, queue[d.id])).join("");
   _dfHooks.renderMoreSummary();
 }
 
 export function openDraft(d, quiet) {
   if (state.cur && state.cur.id !== d.id) {
+    const prev = state.cur;
     saveNow();
-    if (isBlank(state.cur)) removeDraft(state.cur.id);
+    if (isBlank(prev)) removeDraft(prev.id);
+    else _dfHooks.onDraftLeave(prev);
   }
   state.cur = d;
   state.index.active = d.id;
@@ -315,24 +328,22 @@ export function bindDrafts() {
     }
     const target = state.cur && state.cur.id === id ? state.cur : loadDraft(id);
     if (!target) return;
-    if (act === "pin") {
-      target.pinned = !target.pinned;
+    if (["pin", "archive", "restore"].includes(act)) {
+      if (act === "pin") {
+        target.pinned = target.pin = !isSticky(target);
+      } else {
+        target.archived = act === "archive";
+        if (!target.archived) delete target.backupOf;
+        toast(target.archived ? "已归档，右上角 ⋯ → 查看归档文章" : "已恢复到全部稿件");
+      }
+      target.syncDirty = !!target.vault;
       persistDraft(target);
+      if (state.cur?.id === id) {
+        if (act === "pin") _dfHooks.fillFields();
+        _dfHooks.onActiveUpdated();
+      }
+      if (target.vault) _dfHooks.onDraftChanged(target);
       renderDrafts();
-      return;
-    }
-    if (act === "archive") {
-      target.archived = true;
-      persistDraft(target);
-      renderDrafts();
-      toast("已归档，右上角 ⋯ → 查看归档文章");
-      return;
-    }
-    if (act === "restore") {
-      target.archived = false;
-      persistDraft(target);
-      renderDrafts();
-      toast("已恢复到全部稿件");
       return;
     }
     if (act !== "del") return;
@@ -502,20 +513,321 @@ export function bindDrafts() {
   })();
 
   $("#btn-new").addEventListener("click", newDraft);
-  $("#btn-import").addEventListener("click", function () { $("#file-in").click(); });
+  $("#btn-import").addEventListener("click", function () {
+    setMenu(false);
+    $("#file-in").click();
+  });
   $("#file-in").addEventListener("change", function () {
-    const f = this.files && this.files[0];
+    const files = Array.prototype.slice.call(this.files || []);
     this.value = "";
-    if (!f) return;
-    f.text().then(function (text) {
-      const d = parseFile(text, f.name);
-      d.blogPublish = false;
-      openDraft(d, true);
-      state.dirty = true;
-      saveNow();
-      _dfHooks.hideSheet(false);
-      _dfHooks.setView("write");
-      toast("已导入 " + f.name + "（默认仅本地保存，不自动发布）");
-    }, function () { toast("读取失败"); });
+    if (!files.length) return;
+    importFileList(files, { fromDir: false });
+  });
+
+  function readDroppedEntry(entry, prefix, out) {
+    if (!entry) return Promise.resolve();
+    const name = entry.name || "";
+    if (name.charAt(0) === ".") return Promise.resolve();
+    const relPath = prefix ? (prefix + "/" + name) : name;
+    if (entry.isFile) {
+      if (!/\.(md|markdown)$/i.test(name)) return Promise.resolve();
+      return new Promise(function (resolve) {
+        entry.file(function (file) {
+          file.text().then(function (text) {
+            out.push({ name: file.name || name, relPath: relPath, text: text, mtime: file.lastModified || Date.now() });
+            resolve();
+          }, function () { resolve(); });
+        }, function () { resolve(); });
+      });
+    }
+    if (entry.isDirectory && typeof entry.createReader === "function") {
+      const reader = entry.createReader();
+      return new Promise(function (resolve) {
+        const all = [];
+        function nextBatch() {
+          reader.readEntries(function (entries) {
+            if (!entries || !entries.length) {
+              Promise.all(all.map(function (c) { return readDroppedEntry(c, relPath, out); }))
+                .then(resolve, resolve);
+              return;
+            }
+            for (let i = 0; i < entries.length; i++) all.push(entries[i]);
+            nextBatch();
+          }, resolve);
+        }
+        nextBatch();
+      });
+    }
+    return Promise.resolve();
+  }
+
+  window.addEventListener("dragover", function (e) {
+    if (e.target && e.target.closest && e.target.closest("#sheet-images")) return;
+    const types = e.dataTransfer && e.dataTransfer.types;
+    if (types && Array.prototype.indexOf.call(types, "Files") >= 0) e.preventDefault();
+  });
+  window.addEventListener("drop", function (e) {
+    if (e.target && e.target.closest && e.target.closest("#sheet-images")) return;
+    const dt = e.dataTransfer;
+    if (!dt) return;
+    const items = dt.items ? Array.prototype.slice.call(dt.items) : [];
+    const entries = items.map(function (it) {
+      return typeof it.webkitGetAsEntry === "function" ? it.webkitGetAsEntry() : null;
+    }).filter(Boolean);
+    const hasDir = entries.some(function (ent) { return ent && ent.isDirectory; });
+    if (entries.length && hasDir) {
+      e.preventDefault();
+      const collected = [];
+      Promise.all(entries.map(function (ent) { return readDroppedEntry(ent, "", collected); })).then(function () {
+        if (!collected.length) { toast("未在拖入文件夹中找到 .md 文件"); return; }
+        const res = importMarkdownEntries(collected, {
+          allowPlainSingle: false,
+          openSingle: false,
+          openFirstIfBlank: true,
+          dedup: true,
+        });
+        toastImportSummary(collected, res, false);
+      });
+      return;
+    }
+    const files = Array.prototype.slice.call(dt.files || []);
+    const mdFiles = files.filter(function (f) { return !isHiddenOrNonMd(f.name, false); });
+    if (!mdFiles.length) return;
+    e.preventDefault();
+    importFileList(mdFiles, { fromDir: false });
+  });
+}
+
+function normMdPath(relPath) {
+  let p = String(relPath || "").replace(/\\/g, "/");
+  p = p.replace(/^(?:raw|primary|document|tree):/i, "").replace(/^\/+/, "");
+  p = p.replace(/^storage\/emulated\/\d+\/documents\//i, "");
+  p = p.replace(/^(?:pilog|blogs|vault)\//i, "");
+  return p;
+}
+
+function inferMetaFromRel(relPath, fallbackName) {
+  const clean = String(relPath || fallbackName || "")
+    .replace(/\\/g, "/")
+    .replace(/^(?:raw|primary|document|tree):/i, "")
+    .replace(/^\/+/, "")
+    .replace(/^storage\/emulated\/\d+\/documents\//i, "");
+  const parts = clean.split("/").filter(Boolean);
+  const fileName = parts.length ? parts[parts.length - 1] : (fallbackName || "note.md");
+  const rawDirs = parts.slice(0, -1);
+  let dirParts = rawDirs.slice();
+  let postsIdx = -1;
+  for (let i = rawDirs.length - 1; i >= 0; i--) {
+    if (rawDirs[i].toLowerCase() === "posts") { postsIdx = i; break; }
+  }
+  if (postsIdx >= 0) {
+    dirParts = rawDirs.slice(postsIdx + 1);
+  } else {
+    let vaultRootIdx = -1;
+    for (let i = rawDirs.length - 1; i >= 0; i--) {
+      const seg = rawDirs[i].toLowerCase();
+      if (seg === "curator" || seg === "books") { vaultRootIdx = i; break; }
+    }
+    if (vaultRootIdx >= 0) {
+      dirParts = rawDirs.slice(vaultRootIdx);
+    } else if (dirParts.length && /^(pilog|blogs|vault)$/i.test(dirParts[0])) {
+      dirParts.shift();
+    }
+  }
+  const cat = dirParts.length ? cleanCat(dirParts.join("/")) : "";
+  const slug = cleanSlug(fileName.replace(/\.(md|markdown|txt)$/i, ""));
+  return { fileName: fileName, cat: cat, slug: slug };
+}
+
+function isHiddenOrNonMd(relPath, allowPlainSingle) {
+  const rel = String(relPath || "").replace(/\\/g, "/");
+  const segs = rel.split("/").filter(Boolean);
+  for (let i = 0; i < segs.length; i++) {
+    if (segs[i].charAt(0) === ".") return true;
+  }
+  if (allowPlainSingle) return false;
+  return !/\.(md|markdown)$/i.test(segs[segs.length - 1] || "");
+}
+
+function sameDraftContent(a, b) {
+  const na = buildFile(a).replace(/\r\n?/g, "\n").trim();
+  const nb = buildFile(b).replace(/\r\n?/g, "\n").trim();
+  return na === nb && pathOf(a) === pathOf(b);
+}
+
+function applyParsedToExisting(target, parsed, mtime) {
+  const fields = [
+    "title", "body", "category", "slug", "date", "time", "sec", "tags",
+    "preview", "draft", "previewImage", "featureMode", "featurePath",
+    "pin", "pinned", "archived", "highlight", "hidden", "order", "chapters", "view", "extra",
+  ];
+  fields.forEach(function (k) { target[k] = parsed[k]; });
+  if (parsed.order && isFinite(parseFloat(parsed.order))) target.sortRank = parsed.sortRank;
+  target.updated = Math.max(Date.now(), Number(mtime) || 0);
+}
+
+export function importMarkdownEntries(entries, opts) {
+  opts = opts || {};
+  const list = Array.isArray(entries) ? entries : [];
+  const allowPlainSingle = !!opts.allowPlainSingle && list.length === 1;
+  const existingPool = allLiveDrafts();
+  const byId = Object.create(null);
+  const byPath = Object.create(null);
+  const byVaultPath = Object.create(null);
+
+  existingPool.forEach(function (d) {
+    byId[d.id] = d;
+    byPath[pathOf(d).toLowerCase()] = d;
+    if (d.vault && d.vault.path) {
+      byVaultPath[normMdPath(d.vault.path).toLowerCase()] = d;
+    }
+  });
+
+  const res = { created: 0, updated: 0, skipped: 0, failed: 0, imported: [] };
+  let activeTouched = false;
+
+  list.forEach(function (entry) {
+    if (!entry || typeof entry.text !== "string") { res.failed++; return; }
+    const rawRel = entry.relPath || entry.name || "";
+    if (isHiddenOrNonMd(rawRel, allowPlainSingle)) { res.skipped++; return; }
+    try {
+      const meta = inferMetaFromRel(entry.relPath, entry.name);
+      const parsed = parseFile(entry.text, meta.fileName);
+      if (meta.cat) parsed.category = meta.cat;
+      if (meta.slug) parsed.slug = meta.slug;
+      parsed.blogPublish = false;
+      if (entry.mtime && isFinite(entry.mtime)) {
+        parsed.updated = Math.max(parsed.updated || 0, Number(entry.mtime));
+      }
+
+      const targetPath = pathOf(parsed).toLowerCase();
+      const targetVaultKey = targetPath.replace(/^blogs\//, "");
+      let match = null;
+      let matchedById = false;
+      if (typeof opts.matchById === "function") {
+        const mappedId = opts.matchById(entry);
+        if (mappedId && byId[mappedId]) { match = byId[mappedId]; matchedById = true; }
+      }
+      if (!match && byPath[targetPath]) match = byPath[targetPath];
+      if (!match && byVaultPath[targetVaultKey]) match = byVaultPath[targetVaultKey];
+
+      if (match && matchedById && opts.fromMirror) {
+        const suf = "~" + String(match.id || "").slice(-4).toLowerCase();
+        if (suf.length > 1 && String(parsed.slug || "").toLowerCase().endsWith(suf)) {
+          parsed.slug = parsed.slug.slice(0, -suf.length);
+        }
+      }
+
+      if (match && match.backupOf) { res.skipped++; return; }
+      if (match) {
+        if (opts.dedup !== false && sameDraftContent(match, parsed)) {
+          res.skipped++;
+          res.imported.push({ draft: match, entry: entry, action: "skipped" });
+          return;
+        }
+        // An external edit must not replace a concurrently edited WebView draft.
+        if (opts.fromMirror && (match.syncDirty || (match.vault && match.vault.conflict) ||
+            (state.dirty && state.cur && state.cur.id === match.id) ||
+            (store.get("syncQueue") || {})[match.id] || entry.localChanged)) {
+          archiveLocalCopy(parsed, pathOf(match));
+          res.imported.push({ draft: match, entry, action: "skipped" });
+          toast("外部修改已存为本机归档副本");
+          res.skipped++;
+          return;
+        }
+        applyParsedToExisting(match, parsed, entry.mtime);
+        match.syncDirty = !!match.vault;
+        persistDraft(match);
+        _dfHooks.onDraftChanged(match);
+        byPath[pathOf(match).toLowerCase()] = match;
+        if (state.cur && state.cur.id === match.id) activeTouched = true;
+        res.updated++;
+        res.imported.push({ draft: match, entry: entry, action: "updated" });
+      } else {
+        persistDraft(parsed);
+        _dfHooks.onDraftChanged(parsed);
+        byId[parsed.id] = parsed;
+        byPath[pathOf(parsed).toLowerCase()] = parsed;
+        res.created++;
+        res.imported.push({ draft: parsed, entry: entry, action: "created" });
+      }
+    } catch (e) {
+      res.failed++;
+    }
+  });
+
+  const dn = $("#draft-n");
+  if (dn) dn.textContent = state.index.ids.length;
+
+  const changedItems = res.imported.filter(function (x) { return x.action !== "skipped"; });
+  if (opts.openSingle && list.length === 1 && changedItems.length === 1) {
+    const only = changedItems[0].draft;
+    openDraft(only, true);
+    _dfHooks.hideSheet(false);
+    _dfHooks.setView("write");
+  } else {
+    if (activeTouched) {
+      _dfHooks.fillFields();
+      _dfHooks.onActiveUpdated();
+    } else if (opts.openFirstIfBlank && state.cur && isBlank(state.cur) && changedItems.length) {
+      openDraft(changedItems[0].draft, true);
+    }
+    renderDrafts();
+  }
+
+  if (res.created > 0 || res.updated > 0) {
+    _dfHooks.onBatchDone(res);
+  }
+  return res;
+}
+
+function toastImportSummary(valid, res, isSingle) {
+  if (isSingle && (res.created + res.updated === 1)) {
+    toast("已导入 " + valid[0].name + "（默认仅本地保存，不自动发布）");
+    return;
+  }
+  const parts = [];
+  if (res.created) parts.push("新增 " + res.created + " 篇");
+  if (res.updated) parts.push("更新 " + res.updated + " 篇");
+  if (res.skipped) parts.push("跳过 " + res.skipped + " 篇");
+  if (res.failed) parts.push("失败 " + res.failed + " 篇");
+  toast(parts.length ? "批量导入完成：" + parts.join(" · ") : "没有需要导入的新文件");
+}
+
+export function importFileList(fileList, opts) {
+  opts = opts || {};
+  const files = Array.prototype.slice.call(fileList || []);
+  if (!files.length) return Promise.resolve({ created: 0, updated: 0, skipped: 0, failed: 0, imported: [] });
+  const isSingle = files.length === 1 && !opts.fromDir;
+  const filtered = files.filter(function (f) {
+    const rel = f.webkitRelativePath || f.name || "";
+    return !isHiddenOrNonMd(rel, isSingle);
+  });
+  if (!filtered.length) {
+    toast("未找到可导入的 .md 文件");
+    return Promise.resolve({ created: 0, updated: 0, skipped: files.length, failed: 0, imported: [] });
+  }
+  return Promise.all(filtered.map(function (f) {
+    return f.text().then(function (text) {
+      return {
+        name: f.name,
+        relPath: f.webkitRelativePath || f.name,
+        text: text,
+        mtime: f.lastModified || Date.now(),
+      };
+    }, function () { return null; });
+  })).then(function (rows) {
+    const valid = rows.filter(Boolean);
+    const failedRead = rows.length - valid.length;
+    if (!valid.length) { toast("读取失败"); return { created: 0, updated: 0, skipped: 0, failed: failedRead, imported: [] }; }
+    const res = importMarkdownEntries(valid, {
+      allowPlainSingle: isSingle,
+      openSingle: isSingle,
+      openFirstIfBlank: true,
+      dedup: !isSingle,
+    });
+    res.failed += failedRead;
+    toastImportSummary(valid, res, isSingle);
+    return res;
   });
 }

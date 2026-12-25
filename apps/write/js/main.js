@@ -15,15 +15,17 @@ import {
 import { resolveCloudBase } from "./connectors/hub.js";
 import {
   syncCfg, registerRegistryHooks, initConnectors, bindConnectors, buildSyncApi,
-  syncFlush, syncScheduleDraft, syncDropDraft, renderSyncControls, renderMoreSummary,
-  normVaultPath, loadVaultPath, queueKeys, syncConfigured,
+  syncFlush, syncScheduleDraft, syncCommitDraft, syncDropDraft, renderSyncControls, renderMoreSummary,
+  normVaultPath, loadVaultPath, queueKeys, readyQueueKeys, syncConfigured,
 } from "./connectors/registry.js";
 import {
   registerSitePreviewHooks, bindSitePreview, openSitePreview, navigateSite, getSitePreviewState,
 } from "./site-preview.js";
-import { registerDraftHooks, bindDrafts, openDraft } from "./drafts.js";
 import {
-  bindEditor, fillFields, updateDerived, scheduleDerived, renderPreview, renderExport, renderCats,
+  registerDraftHooks, bindDrafts, openDraft, renderDrafts, importMarkdownEntries, importFileList,
+} from "./drafts.js";
+import {
+  registerEditorHooks, bindEditor, fillFields, updateDerived, scheduleDerived, renderPreview, renderExport, renderCats,
   showSheet, hideSheet, setView, replaceRange, fit, syncPointer, syncThemeBtn, syncPvSeg, syncStageUi,
   markExported, isCoarsePointer,
 } from "./editor.js";
@@ -47,10 +49,16 @@ async function boot() {
   initStore({ app: $("#app"), body: $("#f-body") });
 
   registerStoreHooks({
-    onSaved: syncScheduleDraft,
+    onSaved: function (d) { syncScheduleDraft(d, { ready: false }); },
     onRemoved: syncDropDraft,
     onDerived: scheduleDerived,
     onStageChanged: function () { syncStageUi(true); },
+  });
+  registerEditorHooks({
+    onEditDone: function (reason) {
+      getPlatform().onEditDone(reason);
+      if (state.cur) syncCommitDraft(state.cur);
+    },
   });
   registerImageHooks({
     getCur: function () { return state.cur; },
@@ -102,6 +110,19 @@ async function boot() {
     renderMoreSummary: renderMoreSummary,
     syncThemeBtn: syncThemeBtn,
     syncStageUi: function () { syncStageUi(false); },
+    onDraftLeave: function (prev) {
+      getPlatform().onEditDone("switch");
+      if (prev) syncCommitDraft(prev);
+    },
+    onDraftChanged: function (d) { syncScheduleDraft(d, { ready: true }); },
+    onBatchDone: function () {
+      if (syncConfigured() && navigator.onLine !== false) syncFlush();
+    },
+    onActiveUpdated: function () {
+      updateDerived();
+      renderPreview();
+      renderExport();
+    },
   });
 
   initConnectors();
@@ -151,8 +172,8 @@ async function boot() {
 
   renderSyncControls();
   syncStageUi();
-  if (queueKeys().length && syncConfigured() && navigator.onLine !== false) {
-    setTimeout(function () { syncFlush(); }, 400);
+  if (readyQueueKeys().length && syncConfigured() && navigator.onLine !== false) {
+    syncFlush();
   }
 
   const brand = $("#brand");
@@ -215,6 +236,13 @@ async function boot() {
     buildOf: buildFile,
     pathOf: pathOf,
     markExported: markExported,
+    importMarkdown: importMarkdownEntries,
+    importFiles: importFileList,
+    refreshDrafts: function () {
+      renderDrafts();
+      const dn = $("#draft-n");
+      if (dn) dn.textContent = state.index.ids.length;
+    },
     open: function (id) {
       const d = loadDraft(id);
       if (d) {

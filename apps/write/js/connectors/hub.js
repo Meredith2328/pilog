@@ -26,6 +26,11 @@ export function hubPing(cloudUrl) {
   return cloudReq(resolveCloudBase(cloudUrl), "GET", "/api/v1/ping");
 }
 
+export function hubPullHistory(cloudUrl, limit) {
+  const n = Math.max(1, Math.min(200, Number(limit) || 50));
+  return cloudReq(resolveCloudBase(cloudUrl), "GET", "/api/v1/history?limit=" + n);
+}
+
 export async function hubPullTree(cloudUrl) {
   const base = resolveCloudBase(cloudUrl);
   const tr = await cloudReq(base, "GET", "/api/v1/tree");
@@ -35,7 +40,7 @@ export async function hubPullTree(cloudUrl) {
   const mdItems = files.filter(function (f) { return f.kind === "md"; }).map(function (f) {
     return { path: f.path, title: f.title || f.path.split("/").pop(), view: f.view || "blog", sha: f.sha };
   });
-  return { files: files, mdItems: mdItems, assetMap: assetMap };
+  return { files: files, mdItems: mdItems, assetMap: assetMap, head: (tr && tr.head) || "" };
 }
 
 export async function hubPullFile(cloudUrl, relPath, allowAnon) {
@@ -73,14 +78,25 @@ export async function hubPushFile(cloudUrl, opts) {
   const localSha = opts.localSha;
   const baseSha = opts.baseSha;
   let remoteSha = localSha;
+  let pushMeta = {};
 
   try {
     const res = await cloudReq(base, "PUT", "/api/v1/file", {
       path: targetPath,
       content: content,
-      base_sha: baseSha || undefined,
+      base_sha: baseSha || localSha,
     });
     remoteSha = (res && res.sha) || localSha;
+    pushMeta = {
+      op: (res && res.op) || (res && res.unchanged ? "unchanged" : "update"),
+      prevSha: (res && res.prev_sha) || "",
+      added: (res && res.added) || 0,
+      removed: (res && res.removed) || 0,
+      diff: (res && res.diff) || "",
+      durationMs: (res && res.duration_ms) || 0,
+      unchanged: !!(res && res.unchanged),
+      historyId: (res && res.history_id) || "",
+    };
   } catch (e) {
     if (e && e.status === 409) {
       const cd = e.data || {};
@@ -91,7 +107,7 @@ export async function hubPushFile(cloudUrl, opts) {
           const copyRes = await cloudReq(base, "PUT", "/api/v1/file", {
             path: targetPath,
             content: content,
-            base_sha: baseSha || cd.current_sha,
+            base_sha: baseSha || localSha,
             save_conflict_copy: true,
           });
           savedAs = (copyRes && copyRes.conflict_saved_as) || cPath;
@@ -114,12 +130,12 @@ export async function hubPushFile(cloudUrl, opts) {
     throw e;
   }
 
-  if (opts.prevPath && opts.prevPath !== targetPath) {
+  if (opts.prevPath && opts.prevSha && opts.prevPath !== targetPath) {
     await cloudReq(
       base,
       "DELETE",
       "/api/v1/file?path=" + encodeURIComponent(opts.prevPath) + (opts.prevSha ? "&base_sha=" + encodeURIComponent(opts.prevSha) : "")
     ).catch(function () {});
   }
-  return { sha: remoteSha };
+  return Object.assign({ sha: remoteSha }, pushMeta);
 }

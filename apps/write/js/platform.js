@@ -8,6 +8,9 @@ export function getPlatform() {
     afterBoot: typeof custom.afterBoot === "function"
       ? custom.afterBoot
       : function () {},
+    onEditDone: typeof custom.onEditDone === "function"
+      ? custom.onEditDone
+      : function () {},
     syncEditorInput: typeof custom.syncEditorInput === "function"
       ? custom.syncEditorInput
       : function () {

@@ -15,8 +15,14 @@ export function cleanSlug(s) {
 }
 
 export function cleanCat(s) {
-  return String(s || "").trim().replace(/\\/g, "/").replace(/^\/*(blogs\/)?(posts\/)?/, "")
-    .replace(/\/+/g, "/").replace(/^\/|\/$/g, "").replace(/[:*?"<>|]/g, "");
+  return String(s || "")
+    .replace(/\\/g, "/")
+    .replace(/^\/*(blogs\/)?(posts\/)?/, "")
+    .replace(/[:*?"<>|#%\x00-\x1f\x7f]/g, "")
+    .split("/")
+    .map(function (seg) { return seg.trim().replace(/\.+$/g, "").trim(); })
+    .filter(function (seg) { return seg && seg !== "." && seg !== ".."; })
+    .join("/");
 }
 
 export function datedSlug(d) {
@@ -129,7 +135,7 @@ export function fmLines(d) {
   if (d.previewImage.trim()) L.push("preview_image: " + yq(d.previewImage.trim()));
   if (d.featureMode === "on") L.push("feature: true");
   if (d.featureMode === "path" && d.featurePath.trim()) L.push("feature: " + yq(d.featurePath.trim()));
-  if (d.pin) L.push("pin: true");
+  if (d.pin || d.pinned) L.push("pin: true");
   if (d.highlight) L.push("highlight: true");
   if (d.hidden) L.push("hidden: true");
   const o = parseFloat(d.order);
@@ -138,6 +144,7 @@ export function fmLines(d) {
   if (c > 0) L.push("chapters_per_page: " + c);
   if (d.view && d.view !== "auto") L.push("view: " + yq(d.view));
   if (d.draft) L.push("draft: true");
+  if (d.archived) L.push("archived: true");
   const extra = d.extra.replace(/\s+$/, "");
   if (extra) L = L.concat(extra.split("\n"));
   return L;
@@ -168,11 +175,17 @@ export function yScalar(v) {
   return v;
 }
 
+function yBool(v) {
+  if (v === true) return true;
+  if (v === false || v == null) return false;
+  return /^(true|yes|on|1)$/i.test(String(v).trim());
+}
+
 export function parseFile(text, name) {
   text = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   const d = blankDraft();
   d.time = "";
-  const m = text.match(/^---\n([\s\S]*?)\n---[ \t]*(?:\n|$)/);
+  const m = text.match(/^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/);
   const bodyText = m ? text.slice(m[0].length) : text;
   d.body = bodyText.replace(/^\n+/, "");
   d.slug = cleanSlug((name || "").replace(/\.(md|markdown|txt)$/i, ""));
@@ -194,7 +207,8 @@ export function parseFile(text, name) {
   let extra = [];
   entries.forEach(function (en) {
     const v = en.items.length && !en.val.trim() ? en.items : yScalar(en.val);
-    switch (KNOWN_FM.indexOf(en.key) >= 0 ? en.key : "") {
+    const key = en.key.toLowerCase();
+    switch (KNOWN_FM.indexOf(key) >= 0 ? key : "") {
       case "title":
         d.title = String(v);
         break;
@@ -215,17 +229,35 @@ export function parseFile(text, name) {
         break;
       case "feature":
         if (v === true) d.featureMode = "on";
-        else if (v && v !== false) { d.featureMode = "path"; d.featurePath = String(v); }
+        else if (v && v !== false && !/^(null|~)$/i.test(String(v).trim())) {
+          d.featureMode = "path";
+          d.featurePath = String(v);
+        }
         break;
       case "pin":
+      case "pinned": {
+        const b = yBool(v);
+        d.pin = b;
+        d.pinned = b;
+        break;
+      }
       case "highlight":
       case "hidden":
       case "draft":
-        d[en.key] = v === true;
+      case "archived":
+        d[key] = yBool(v);
         break;
-      case "order":
+      case "category": {
+        const cat = cleanCat(String(v));
+        if (cat) d.category = cat;
+        break;
+      }
+      case "order": {
         d.order = String(v);
+        const ord = parseFloat(v);
+        if (String(v).trim() && isFinite(ord)) d.sortRank = ord;
         break;
+      }
       case "chapters_per_page":
         d.chapters = String(v);
         break;
@@ -236,6 +268,8 @@ export function parseFile(text, name) {
         break;
       }
       default:
+        if (key === "istop" && yBool(v)) { d.pin = true; d.pinned = true; }
+        if (key === "hideinlist" && yBool(v)) d.hidden = true;
         extra = extra.concat(en.raw);
     }
   });
@@ -249,7 +283,7 @@ export function fromRemote(text, path, sha) {
   const name = path.split("/").pop();
   const d = parseFile(text, name);
   d.category = path.slice("blogs/posts/".length, -name.length - 1);
-  const m = text.match(/^---\n([\s\S]*?)\n---[ \t]*(?:\n|$)/);
+  const m = text.match(/^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/);
   const head = m ? m[0] : "";
   d.src = {
     path: path,

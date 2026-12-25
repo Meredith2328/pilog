@@ -31,6 +31,16 @@ const fakeCapacitor = () => {
   const save = (n, v) => Storage.prototype.setItem.call(localStorage, K + n, JSON.stringify(v));
   const key = (o) => (o.directory || "") + ":" + o.path;
   const fs = {
+    readdir: async o => {
+      const prefix = key(o) + "/";
+      const entries = new Map();
+      for (const path of Object.keys(load("fs"))) {
+        if (!path.startsWith(prefix)) continue;
+        const [name, sub] = path.slice(prefix.length).split("/");
+        entries.set(name, { name, type: sub ? "directory" : "file" });
+      }
+      return { files: Array.from(entries.values()) };
+    },
     writeFile: async (o) => { const f = load("fs"); f[key(o)] = o.data; save("fs", f); return { uri: "file://" + key(o) }; },
     readFile: async (o) => { const f = load("fs"); if (!(key(o) in f)) throw new Error("File does not exist"); return { data: f[key(o)] }; },
     deleteFile: async (o) => { const f = load("fs"); if (!(key(o) in f)) throw new Error("File does not exist"); delete f[key(o)]; save("fs", f); },
@@ -388,6 +398,34 @@ check("cloudToken stored via PilogSecure, not in WebView localStorage",
 await page.click("#sheet-connectors [data-close]");
 await page.waitForTimeout(150);
 check("no page errors", errors.length === 0, errors.join("\n"));
+
+// Simulate two writers editing one mirrored file between launches.
+const mp = await browser.newPage();
+await mp.addInitScript(fakeCapacitor);
+mp.on("pageerror", e => errors.push(String(e)));
+await mp.goto(url);
+await mp.fill("#f-body", "base");
+await mp.waitForFunction(() => localStorage.getItem("__mock.fs")?.includes("base"));
+await mp.evaluate(() => {
+  const draft = __pilogWrite.current();
+  localStorage["pilog.write.d." + draft.id] = JSON.stringify({ ...draft, body: "local edit" });
+  const files = JSON.parse(localStorage["__mock.fs"]);
+  const path = Object.keys(files)[0];
+  files[path] = files[path].replace("base", "external edit");
+  localStorage["__mock.fs"] = JSON.stringify(files);
+});
+for (let pass = 0; pass < 2; pass++) {
+  await mp.reload();
+  await mp.waitForFunction(() => window.__pilogWrite && JSON.parse(localStorage["pilog.write.index"]).ids.length >= 2);
+  await mp.waitForTimeout(500);
+}
+check("two-way mirror keeps concurrent local and external edits once across restarts",
+  await mp.evaluate(() => {
+    const ds = JSON.parse(localStorage["pilog.write.index"]).ids.map(id => JSON.parse(localStorage["pilog.write.d." + id]));
+    return ds.length === 2 && __pilogWrite.current().body === "local edit" &&
+      ds.some(d => d.backupOf && d.archived && d.body.includes("external edit"));
+  }) && !errors.length, errors.join("\n"));
+await mp.close();
 
 await browser.close();
 server.close();

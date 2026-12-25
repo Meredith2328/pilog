@@ -84,7 +84,7 @@ export async function ghVaultPushFile(repoSlug, branch, opts) {
   const ex = await vaultGhMaybe(repoSlug, "/contents/" + encPath(targetPath) + refQ);
   if (ex && ex.sha === localSha) {
     remoteSha = ex.sha;
-  } else if (!opts.forceOverwrite && ex && ex.sha !== baseSha) {
+  } else if (ex && ex.sha !== baseSha) {
     const gcPath = opts.conflictCopyPath;
     if (!opts.alreadySavedConflict && !opts.syncRT.conflictSaved[gcPath]) {
       const exCopy = await vaultGhMaybe(repoSlug, "/contents/" + encPath(gcPath) + refQ);
@@ -118,7 +118,7 @@ export async function ghVaultPushFile(repoSlug, branch, opts) {
 
   if (opts.prevPath && opts.prevPath !== targetPath) {
     const oldEx = await vaultGhMaybe(repoSlug, "/contents/" + encPath(opts.prevPath) + refQ);
-    if (oldEx && oldEx.sha) {
+    if (oldEx && oldEx.sha && oldEx.sha === opts.prevSha) {
       await vaultGhReq(repoSlug, "DELETE", "/contents/" + encPath(opts.prevPath), {
         message: "sync: move cleanup " + opts.prevPath,
         sha: oldEx.sha,

@@ -1,15 +1,16 @@
 import { SYNC_CFG_DEFAULT, GH_DEFAULT } from "../constants.js";
 import { $, $$, esc, relTime, gitBlobSha1, toast } from "../utils.js";
+import { computeUnifiedDiff, renderUnifiedDiffHtml } from "../diff.js";
 import { cleanSlug, slugOf, catOf, buildFile, parseFile, effectiveView } from "../frontmatter.js";
 import {
-  store, state, isBlank, loadDraft, allLiveDrafts, stagedDrafts, saveNow, writeIndex, setDraftBlogPublish,
+  store, state, isBlank, loadDraft, allLiveDrafts, stagedDrafts, saveNow, archiveLocalCopy, setDraftBlogPublish,
 } from "../store.js";
 import { assetsForDraft } from "../images.js";
 import {
   GH, setGhTarget, repoSlugOf, tok, cloudTok, tokState, maskToken, GhError, ghReq, ghMsg, isTokenProblem,
 } from "./credentials.js";
 import {
-  detectCloudBase, resolveCloudBase, hubConfigured, hubPing, hubPullTree, hubPullFile, hubUploadAssets, hubPushFile,
+  detectCloudBase, resolveCloudBase, hubConfigured, hubPing, hubPullHistory, hubPullTree, hubPullFile, hubUploadAssets, hubPushFile,
 } from "./hub.js";
 import {
   cleanVaultDir, ghVaultConfigured, ghVaultPing, ghVaultPullTree, ghVaultPullFile, ghVaultUploadAssets, ghVaultPushFile,
@@ -17,6 +18,11 @@ import {
 import {
   remote, pk, invalidateBaselineCache, clearPkTree, renderPublish, preparePublishReview, loadRemote, pkStart, pkIdle,
 } from "./gh-pr.js";
+import {
+  isDebugEnabled, setDebugEnabled, debugLog, getDebugLines, clearDebugLines, formatDebugText,
+  formatTimeShort, shortSha, formatDiffText, getSyncHistory, recordSyncHistory, clearSyncHistory,
+  renderDiffTextHtml, subscribeSyncLog,
+} from "./history.js";
 
 export let syncCfg = Object.assign({}, SYNC_CFG_DEFAULT);
 export let syncQueue = {};
@@ -27,10 +33,16 @@ export const syncRT = {
   backoffTimer: 0,
   lastErr: "",
   lastOkAt: 0,
+  lastReceipt: "",
   conflict: null,
   conflictSaved: {},
   remoteAssets: null,
   flushPromise: null,
+  connInfo: { ok: false, url: "", head: "", rebuilding: false, lastBuildAt: 0, lastPingAt: 0, pingMs: 0 },
+  historyTab: "local",
+  remoteHistory: [],
+  remoteHistoryErr: "",
+  remoteHistoryLoading: false,
 };
 
 let _rmSource = "gh-pr";
@@ -60,6 +72,7 @@ export function loadSyncCfg() {
 
 export function saveSyncCfg() {
   store.set("syncCfg", syncCfg);
+  refreshConflict();
   setGhTarget(syncCfg.pubRepo, syncCfg.pubBase);
 }
 
@@ -67,8 +80,14 @@ export function saveSyncQueue() {
   store.set("syncQueue", syncQueue);
 }
 
+const MAX_AUTO_TRIES = 3;
+
 export function queueKeys() {
   return Object.keys(syncQueue).filter(function (k) { return syncQueue[k] && syncQueue[k].id; });
+}
+
+export function readyQueueKeys() {
+  return queueKeys().filter(function (k) { return syncQueue[k].ready !== false; });
 }
 
 export function syncConfigured(cfg) {
@@ -103,12 +122,26 @@ export function normVaultPath(raw) {
   return s;
 }
 
-export function vaultPathOf(d) {
+function vaultSource(cfg) {
+  return cfg.mode === "github"
+    ? JSON.stringify(["github", cfg.ghRepo.trim().toLowerCase(), cfg.ghBranch || "main", cleanVaultDir(cfg.ghDir)])
+    : JSON.stringify(["cloud", resolveCloudBase(cfg.cloudUrl)]);
+}
+
+function sameVault(v, cfg) {
+  return v && v.mode === cfg.mode && (!v.source || v.source === vaultSource(cfg));
+}
+
+function liveDraft(id) {
+  return state.cur && state.cur.id === id ? state.cur : loadDraft(id);
+}
+
+export function vaultPathOf(d, cfg = syncCfg) {
   d = d || state.cur;
   const cat = catOf(d);
   const slug = slugOf(d);
-  const dir = syncCfg.mode === "github" ? cleanVaultDir(syncCfg.ghDir) : "";
-  if (d.vault && d.vault.path && d.vault.cat === cat && d.vault.slug === slug && (d.vault.dir || "") === dir) {
+  const dir = cfg.mode === "github" ? cleanVaultDir(cfg.ghDir) : "";
+  if (sameVault(d.vault, cfg) && d.vault.path && d.vault.cat === cat && d.vault.slug === slug && (d.vault.dir || "") === dir) {
     return d.vault.path;
   }
   const rel = (/^(books|curator|posts)(\/|$)/.test(cat) ? cat : "posts/" + cat) + "/" + slug + ".md";
@@ -124,10 +157,10 @@ function conflictCopyPath(targetPath, localSha) {
 }
 
 function persistVaultMetaQuiet(draftId, updater) {
-  const target = state.cur && state.cur.id === draftId ? state.cur : loadDraft(draftId);
+  const target = liveDraft(draftId);
   if (!target) return null;
   updater(target);
-  try { store.set("d." + target.id, target); } catch (e) { /* ignore */ }
+  store.set("d." + target.id, target);
   return target;
 }
 
@@ -268,17 +301,27 @@ function renderSyncMsg(kind, html) {
   box.innerHTML = html ? '<p class="note' + (kind === "ok" ? " ok" : kind === "bad" ? " bad" : "") + '">' + html + "</p>" : "";
 }
 
+// Conflicts belong to drafts. A later success on a different article cannot clear them.
+function refreshConflict() {
+  const conflicts = allLiveDrafts().filter(x => sameVault(x.vault, syncCfg) && x.vault.conflict);
+  const d = conflicts.find(x => x.id === state.cur?.id) || conflicts[0];
+  syncRT.conflict = d ? { ...d.vault.conflict, id: d.id } : null;
+}
+
 function renderSyncConflictMsg(cf) {
-  if (!cf) return;
-  renderSyncMsg(
-    "bad",
-    "检测到远端并发修改（<code>" + esc(cf.path) + "</code>）：为防覆盖双方内容，本机稿件已保存冲突副本 <code>" +
-    esc(cf.savedAs) + '</code>。<br><button type="button" id="btn-sync-use-remote" style="margin-top:6px;margin-right:8px;padding:4px 8px;border:1.5px solid var(--ink);background:var(--paper);font:700 11px var(--mono)">用远端刷新当前</button>' +
-    '<button type="button" id="btn-sync-force-push" style="margin-top:6px;padding:4px 8px;border:1.5px solid var(--ink);background:var(--accent);color:#fff;font:700 11px var(--mono)">用本机覆盖远端</button>'
-  );
+  const box = $("#sync-conflict");
+  const d = cf && liveDraft(cf.id);
+  if (!d) { box.innerHTML = ""; return; }
+  const diff = computeUnifiedDiff(cf.remoteContent, buildFile(d), 2);
+  box.innerHTML = '<div class="note bad"><b>同步已暂停 · ' + esc(d.title || cf.path) +
+    '</b><br><code>' + esc(cf.path) + '</code>' +
+    '<details><summary>查看差异（− 远端 / + 本机）</summary>' + renderUnifiedDiffHtml(diff) + '</details>' +
+    '<button class="pbtn" id="btn-sync-use-remote">保留副本，采用远端</button> ' +
+    '<button class="pbtn" id="btn-sync-force-push">采用本机</button></div>';
 }
 
 export function renderConnectorsSheet() {
+  refreshConflict();
   renderTokenSection();
 
   const hubActive = syncCfg.mode === "cloud";
@@ -360,9 +403,199 @@ export function renderConnectorsSheet() {
     ghprSub.textContent = ghprActive ? (repoSlugOf(GH) + "@" + GH.base) : "已关闭";
   }
 
-  if (syncRT.conflict) renderSyncConflictMsg(syncRT.conflict);
-  else if (syncRT.lastErr) renderSyncMsg("bad", esc(syncRT.lastErr));
+  renderSyncConflictMsg(syncRT.conflict);
+  if (syncRT.lastErr) renderSyncMsg("bad", esc(syncRT.lastErr));
+  renderSyncStatusCard();
+  renderSyncHistory();
+  renderSyncDebug();
   renderSyncControls();
+}
+
+function renderSyncStatusCard() {
+  const card = $("#sync-status-card");
+  if (!card) return;
+  const ready = syncConfigured();
+  const hasErr = !!(syncRT.conflict || syncRT.lastErr);
+  const qn = queueKeys().length;
+  card.classList.toggle("is-ok", ready && !hasErr);
+  card.classList.toggle("is-bad", hasErr);
+
+  const titleEl = $("#sync-st-title");
+  const headEl = $("#sync-st-head");
+  const subEl = $("#sync-st-sub");
+  if (!ready) {
+    if (titleEl) titleEl.textContent = syncCfg.mode === "off" ? "未启用同步" : "配置未完成";
+    if (headEl) headEl.textContent = "";
+    if (subEl) subEl.textContent = "在上方启用并保存 Pinotes Hub 或 GitHub Vault 后可查看连接回执与历史。";
+    return;
+  }
+
+  const target = syncCfg.mode === "cloud" ? (syncCfg.cloudUrl || "/") : (syncCfg.ghRepo + "@" + (syncCfg.ghBranch || "main"));
+  const ci = syncRT.connInfo || {};
+  if (titleEl) {
+    if (syncRT.busy) titleEl.textContent = "同步中 · " + target;
+    else if (hasErr) titleEl.textContent = "同步异常 · " + target;
+    else if (ci.ok || syncRT.lastOkAt) titleEl.textContent = "已连接 · " + target;
+    else titleEl.textContent = "已配置（未测试） · " + target;
+  }
+  if (headEl) {
+    headEl.textContent = ci.head ? "HEAD " + shortSha(ci.head) : (qn ? "待传 " + qn : "");
+  }
+  const bits = [];
+  if (syncRT.lastOkAt) bits.push("最近成功 " + formatTimeShort(syncRT.lastOkAt));
+  if (ci.lastPingAt && ci.pingMs) bits.push("延迟 " + ci.pingMs + "ms");
+  if (qn) bits.push("待传 " + qn + " 篇");
+  else bits.push("队列已清空");
+  if (syncRT.lastReceipt) bits.push("最近回执：" + syncRT.lastReceipt);
+  if (ci.rebuilding) bits.push("服务端后台渲染中");
+  if (subEl) subEl.textContent = bits.join(" · ");
+}
+
+function dirMeta(dir) {
+  if (dir === "down") return { cls: "is-down", text: "↓ 远端→本地" };
+  if (dir === "local") return { cls: "is-local", text: "⇄ 文件夹→应用" };
+  if (dir === "git") return { cls: "is-local", text: "⎇ 远端 Git" };
+  return { cls: "is-up", text: "↑ 本地→远端" };
+}
+
+function opMeta(op) {
+  switch (op) {
+    case "create": return { text: "新建", bad: false };
+    case "update": return { text: "更新", bad: false };
+    case "delete": return { text: "删除", bad: false };
+    case "conflict": return { text: "冲突", bad: true };
+    case "skip": return { text: "跳过", bad: true };
+    case "error": return { text: "失败", bad: true };
+    case "asset": return { text: "附件", bad: false };
+    case "unchanged": return { text: "无变更", bad: false };
+    default: return { text: op || "更新", bad: false };
+  }
+}
+
+const HISTORY_PAGE_SIZE = 5;
+
+export function renderSyncHistory() {
+  const box = $("#sync-history-list");
+  if (!box) return;
+  const tab = syncRT.historyTab || "local";
+  $$("#sh-tab button[data-sh-tab]").forEach(function (b) {
+    b.setAttribute("aria-pressed", String(b.dataset.shTab === tab));
+  });
+  const clearBtn = $("#btn-sh-clear");
+  if (clearBtn) clearBtn.hidden = tab !== "local";
+
+  if (tab === "remote") {
+    if (syncRT.remoteHistoryLoading) {
+      box.innerHTML = '<p class="hint">正在读取远端收件记录…</p>';
+      return;
+    }
+    if (syncRT.remoteHistoryErr) {
+      box.innerHTML = '<p class="note bad">' + esc(syncRT.remoteHistoryErr) + "</p>";
+      return;
+    }
+  }
+
+  const rawItems = tab === "remote" ? (syncRT.remoteHistory || []) : getSyncHistory();
+  if (!rawItems.length) {
+    syncRT.historyPage = 1;
+    box.innerHTML = '<p class="hint">' + (tab === "remote" ? "远端暂无同步历史记录（点击「刷新」读取）。" : "暂无本机同步更新记录。") + "</p>";
+    return;
+  }
+
+  const totalPages = Math.max(1, Math.ceil(rawItems.length / HISTORY_PAGE_SIZE));
+  const page = Math.max(1, Math.min(syncRT.historyPage || 1, totalPages));
+  syncRT.historyPage = page;
+  const pageItems = rawItems.slice((page - 1) * HISTORY_PAGE_SIZE, page * HISTORY_PAGE_SIZE);
+
+  const itemsHtml = pageItems.map(function (it) {
+    const d = dirMeta(tab === "remote" ? (it.dir === "git" ? "git" : "up") : it.dir);
+    const o = opMeta(it.op);
+    const add = Number(it.added || 0);
+    const del = Number(it.removed || 0);
+    const statHtml = (add || del)
+      ? '<span class="sh-stat">' + (add ? '<span class="add">+' + add + "</span>" : "") + (del ? '<span class="del">-' + del + "</span>" : "") + "</span>"
+      : "";
+    const ms = Number(it.durationMs || it.duration_ms || 0);
+    const timeStr = formatTimeShort(it.ts) + (ms ? " · " + ms + "ms" : "");
+    const pSha = shortSha(it.prevSha || it.prev_sha);
+    const nSha = shortSha(it.newSha || it.new_sha);
+    const shaStr = (pSha && nSha && pSha !== nSha) ? (pSha + "→" + nSha) : (nSha || pSha || "");
+    const diffText = it.diffText || it.diff || "";
+    const detail = it.detail || it.note || "";
+    const srcTag = it.client ? ("来源: " + it.client) : (it.source ? ("触发: " + it.source) : "");
+    const noteLine = [srcTag, detail].filter(Boolean).join(" · ");
+    return '<details class="sh-item"><summary>' +
+      '<div class="sh-row1"><span class="sh-dir ' + d.cls + '">' + d.text + "</span>" +
+      '<span class="sh-op' + (o.bad ? " is-bad" : "") + '">' + esc(o.text) + "</span>" +
+      statHtml + '<span class="sh-time">' + esc(timeStr) + "</span></div>" +
+      '<div class="sh-row2"><span class="sh-path">' + esc(it.path || "(unknown)") + "</span>" +
+      (shaStr ? '<span class="sh-sha">' + esc(shaStr) + "</span>" : "") + "</div>" +
+      '</summary><div class="sh-body">' +
+      (noteLine ? '<p class="sh-note">' + esc(noteLine) + "</p>" : "") +
+      renderDiffTextHtml(diffText) +
+      "</div></details>";
+  }).join("");
+
+  const pagerHtml = totalPages > 1
+    ? '<div class="sh-pager" id="sync-history-pager">' +
+      '<button class="sh-mini" type="button" data-sh-page="prev"' + (page <= 1 ? " disabled" : "") + '>‹ 上一页</button>' +
+      '<span class="sh-pg-info">' + page + " / " + totalPages + " · 共 " + rawItems.length + " 条</span>" +
+      '<button class="sh-mini" type="button" data-sh-page="next"' + (page >= totalPages ? " disabled" : "") + '>下一页 ›</button>' +
+      "</div>"
+    : "";
+
+  box.innerHTML = itemsHtml + pagerHtml;
+}
+
+export function renderSyncDebug() {
+  const sw = $("#sync-debug");
+  const box = $("#sync-debug-box");
+  const pre = $("#sync-debug-pre");
+  const cnt = $("#sync-debug-cnt");
+  const on = isDebugEnabled();
+  if (sw) sw.checked = on;
+  if (box) box.hidden = !on;
+  if (!on) return;
+  const lines = getDebugLines();
+  if (cnt) cnt.textContent = lines.length + " 条日志";
+  if (pre) {
+    pre.textContent = formatDebugText();
+    pre.scrollTop = pre.scrollHeight;
+  }
+}
+
+export async function loadRemoteHistory(limit) {
+  if (!hubConfigured(syncCfg)) {
+    syncRT.remoteHistory = [];
+    syncRT.remoteHistoryErr = "仅 Pinotes Cloud Hub 支持查询远端收件记录。";
+    renderSyncHistory();
+    return [];
+  }
+  syncRT.remoteHistoryLoading = true;
+  syncRT.remoteHistoryErr = "";
+  renderSyncHistory();
+  try {
+    const res = await hubPullHistory(syncCfg.cloudUrl, limit || 50);
+    syncRT.remoteHistory = (res && Array.isArray(res.entries)) ? res.entries : [];
+    syncRT.remoteHistoryErr = "";
+    if (res && res.head) {
+      syncRT.connInfo.ok = true;
+      syncRT.connInfo.head = res.head;
+      syncRT.connInfo.rebuilding = !!res.rebuilding;
+      syncRT.connInfo.lastBuildAt = res.last_build_at || 0;
+    }
+    debugLog("HIST", "loaded remote history: " + syncRT.remoteHistory.length + " entries");
+    return syncRT.remoteHistory;
+  } catch (e) {
+    syncRT.remoteHistory = [];
+    syncRT.remoteHistoryErr = "读取远端记录失败：" + ((e && e.message) || e);
+    debugLog("ERR", "load remote history failed");
+    return [];
+  } finally {
+    syncRT.remoteHistoryLoading = false;
+    renderSyncStatusCard();
+    renderSyncHistory();
+  }
 }
 
 function readConnectorsInputs() {
@@ -393,32 +626,54 @@ async function syncUploadAssets(d, cfg) {
 
 async function syncOneEntry(entry, opts) {
   opts = opts || {};
+  const started = Date.now();
   const cfg = Object.assign({}, syncCfg);
   if (!syncConfigured(cfg)) return { ok: false, reason: "unconfigured" };
-  const d = state.cur && state.cur.id === entry.id ? state.cur : loadDraft(entry.id);
+  const d = liveDraft(entry.id);
+  if ((entry.destination && entry.destination !== vaultSource(cfg)) || d?.backupOf || (d?.vault && !sameVault(d.vault, cfg))) {
+    syncDropDraft(entry.id);
+    return { ok: false, reason: "detached" };
+  }
   if (!d || isBlank(d)) { delete syncQueue[entry.id]; saveSyncQueue(); return { ok: true, skipped: "blank" }; }
-  const targetPath = vaultPathOf(d);
+  const targetPath = vaultPathOf(d, cfg);
+  const conflict = sameVault(d.vault, cfg) && d.vault.conflict;
+  const resolving = conflict && opts.resolveId === d.id && conflict.remoteSha && conflict.path === targetPath;
+  if (conflict && !resolving) {
+    syncDropDraft(d.id);
+    return { ok: false, reason: "conflict", conflict };
+  }
   const snapCat = catOf(d);
   const snapSlug = slugOf(d);
   const curDir = cfg.mode === "github" ? cleanVaultDir(cfg.ghDir) : "";
   const content = buildFile(d);
   const localSha = await gitBlobSha1(content);
-  const hasSameTarget = d.vault && d.vault.path === targetPath && d.vault.mode === cfg.mode;
-  if (!opts.forceOverwrite && hasSameTarget && d.vault.sha === localSha && !entry.prevPath) {
+  if (syncQueue[d.id] !== entry || vaultSource(cfg) !== vaultSource(syncCfg)) return { ok: false, reason: "changed" };
+  const hasSameTarget = sameVault(d.vault, cfg) && d.vault.path === targetPath;
+  const prevSha = (hasSameTarget && d.vault.sha) ? d.vault.sha : "";
+  if (!resolving && hasSameTarget && (d.vault.localSha || d.vault.sha) === localSha && !entry.prevPath) {
+    persistVaultMetaQuiet(d.id, live => { live.syncDirty = buildFile(live) !== content; });
+    debugLog("SYNC", "skip unchanged", { sha: shortSha(localSha) });
     delete syncQueue[entry.id];
     saveSyncQueue();
     return { ok: true, unchanged: true, sha: localSha, path: targetPath };
   }
 
+  debugLog("SYNC", "push start", {
+    source: opts.source || entry.source || "sync",
+    localSha: shortSha(localSha),
+    baseSha: shortSha(prevSha),
+    force: !!resolving,
+  });
+
   await syncUploadAssets(d, cfg);
-  const baseSha = opts.forceOverwrite && d.vault && d.vault.conflict ? d.vault.conflict.remoteSha : (hasSameTarget && d.vault.sha ? d.vault.sha : "");
+  if (syncQueue[d.id] !== entry || vaultSource(cfg) !== vaultSource(syncCfg)) return { ok: false, reason: "changed" };
+  const baseSha = resolving ? conflict.remoteSha : prevSha;
   const cPath = conflictCopyPath(targetPath, localSha);
   const pushOpts = {
     targetPath: targetPath,
     content: content,
     localSha: localSha,
     baseSha: baseSha,
-    forceOverwrite: !!opts.forceOverwrite,
     conflictCopyPath: cPath,
     alreadySavedConflict: !!(d.vault && d.vault.conflict && d.vault.conflict.localSha === localSha),
     prevPath: entry.prevPath,
@@ -432,35 +687,103 @@ async function syncOneEntry(entry, opts) {
 
   if (out.conflict) {
     const cf = out.conflict;
-    syncRT.conflict = cf;
-    syncRT.lastErr = "检测到同步冲突，已保存副本 " + cf.savedAs;
+    const ms = Date.now() - started;
+    const df = formatDiffText(cf.remoteContent || "", content);
+    syncRT.lastErr = "";
+    debugLog("CONFLICT", "remote version changed", {
+      remoteSha: shortSha(cf.remoteSha),
+      localSha: shortSha(localSha),
+      ms: ms,
+    });
+    recordSyncHistory({
+      dir: "up",
+      op: "conflict",
+      path: targetPath,
+      prevSha: cf.remoteSha || baseSha,
+      newSha: localSha,
+      added: df.added,
+      removed: df.removed,
+      diffText: df.diffText,
+      durationMs: ms,
+      source: opts.source || entry.source || "sync",
+      detail: "远端并发修改，已保存冲突副本 " + cf.savedAs,
+    });
     persistVaultMetaQuiet(entry.id, function (live) {
-      live.vault = { path: targetPath, sha: cf.remoteSha || baseSha, cat: snapCat, slug: snapSlug, mode: cfg.mode, dir: curDir, syncedAt: Date.now(), conflict: cf };
+      live.vault = { ...live.vault, path: targetPath, sha: prevSha, cat: snapCat, slug: snapSlug,
+        mode: cfg.mode, source: vaultSource(cfg), dir: curDir, conflict: cf };
     });
     delete syncQueue[entry.id];
     saveSyncQueue();
+    refreshConflict();
     return { ok: false, reason: "conflict", conflict: cf };
   }
 
   const remoteSha = out.sha || localSha;
-  syncRT.conflict = null;
+  const ms = Date.now() - started;
   syncRT.lastErr = "";
   syncRT.lastOkAt = Date.now();
+  syncRT.connInfo.ok = true;
+  syncRT.connInfo.url = cfg.mode === "cloud" ? (cfg.cloudUrl || "/") : cfg.ghRepo;
+  syncRT.lastReceipt = "↑ " + targetPath + " (" + shortSha(remoteSha) + ") · " + ms + "ms";
+
   let movedInFlight = false;
   persistVaultMetaQuiet(entry.id, function (live) {
     movedInFlight = buildFile(live) !== content || vaultPathOf(live) !== targetPath;
-    live.vault = { path: targetPath, sha: remoteSha, cat: snapCat, slug: snapSlug, mode: cfg.mode, dir: curDir, syncedAt: Date.now(), conflict: null };
+    live.syncDirty = movedInFlight;
+    live.vault = { source: vaultSource(cfg), localSha, path: targetPath, sha: remoteSha, cat: snapCat, slug: snapSlug, mode: cfg.mode, dir: curDir, syncedAt: Date.now(), conflict: null };
   });
   if (!movedInFlight) delete syncQueue[entry.id];
-  else { syncQueue[entry.id].prevPath = ""; syncQueue[entry.id].prevSha = ""; syncQueue[entry.id].tries = 0; syncQueue[entry.id].nextAt = 0; }
+  else if (syncQueue[entry.id]) {
+    const renamed = vaultPathOf(liveDraft(entry.id), cfg) !== targetPath;
+    Object.assign(syncQueue[entry.id], { prevPath: renamed ? targetPath : "", prevSha: renamed ? remoteSha : "", tries: 0, nextAt: 0 });
+  }
+  if (resolving) refreshConflict();
   saveSyncQueue();
-  return { ok: true, path: targetPath, sha: remoteSha };
+
+  if (!out.unchanged) {
+    let diffText = out.diff || "";
+    let added = out.added || 0;
+    let removed = out.removed || 0;
+    let op = out.op || (prevSha ? "update" : "create");
+    if (!diffText && !prevSha) {
+      const df = formatDiffText("", content);
+      diffText = df.diffText;
+      added = df.added;
+      removed = df.removed;
+    }
+    recordSyncHistory({
+      dir: "up",
+      op: op,
+      path: targetPath,
+      prevSha: out.prevSha || prevSha,
+      newSha: remoteSha,
+      added: added,
+      removed: removed,
+      diffText: diffText,
+      durationMs: ms,
+      source: opts.source || entry.source || "sync",
+      detail: resolving ? "强制覆盖远端" : "",
+    });
+  }
+  debugLog("SYNC", "push ok (" + ms + "ms)", {
+    op: out.op || (out.unchanged ? "unchanged" : "update"),
+    sha: shortSha(remoteSha),
+    added: out.added || 0,
+    removed: out.removed || 0,
+  });
+  return { ok: true, path: targetPath, sha: remoteSha, durationMs: ms, unchanged: !!out.unchanged };
 }
 
 function scheduleBackoff() {
   clearTimeout(syncRT.backoffTimer);
+  if (navigator.onLine === false) return;
   let soonest = Infinity;
-  queueKeys().forEach(function (k) { const n = syncQueue[k].nextAt || 0; if (n < soonest) soonest = n; });
+  readyQueueKeys().forEach(function (k) {
+    const ent = syncQueue[k];
+    if (!ent || ent.exhausted || (ent.tries || 0) > MAX_AUTO_TRIES) return;
+    const n = ent.nextAt || 0;
+    if (n > 0 && n < soonest) soonest = n;
+  });
   if (!isFinite(soonest)) return;
   syncRT.backoffTimer = setTimeout(function () { syncFlush(); }, Math.max(500, soonest - Date.now()));
 }
@@ -468,33 +791,91 @@ function scheduleBackoff() {
 export async function syncFlush(opts) {
   opts = opts || {};
   if (!syncConfigured()) { renderSyncControls(); return { ok: false, reason: "unconfigured" }; }
-  if (syncRT.busy) { syncRT.pending = true; return syncRT.flushPromise; }
+  if (syncRT.busy) {
+    if (opts.force || readyQueueKeys().length) syncRT.pending = true;
+    return syncRT.flushPromise;
+  }
+  const now = Date.now();
+  const allIds = queueKeys().filter(id => !opts.resolveId || id === opts.resolveId);
+  if (opts.force) {
+    allIds.forEach(function (id) {
+      if (syncQueue[id]) {
+        syncQueue[id].ready = true;
+        syncQueue[id].exhausted = false;
+        syncQueue[id].tries = 0;
+        syncQueue[id].nextAt = 0;
+      }
+    });
+  } else if (opts.resetBackoff) {
+    readyQueueKeys().forEach(function (id) {
+      if (syncQueue[id]) {
+        syncQueue[id].exhausted = false;
+        syncQueue[id].tries = 0;
+        syncQueue[id].nextAt = 0;
+      }
+    });
+  }
+  const eligible = allIds.filter(function (id) {
+    const ent = syncQueue[id];
+    if (!ent) return false;
+    if (opts.force) return true;
+    if (ent.ready === false || ent.exhausted) return false;
+    if (ent.nextAt && ent.nextAt > now) return false;
+    return true;
+  });
+  if (!eligible.length) {
+    renderSyncControls();
+    return { ok: !syncRT.lastErr && !syncRT.conflict, results: [], skipped: true };
+  }
+
   syncRT.busy = true;
   syncRT.pending = false;
   renderSyncControls();
   const results = [];
   syncRT.flushPromise = (async function () {
     try {
-      const ids = queueKeys();
-      const now = Date.now();
-      for (let i = 0; i < ids.length; i++) {
-        const ent = syncQueue[ids[i]];
+      for (let i = 0; i < eligible.length; i++) {
+        const ent = syncQueue[eligible[i]];
         if (!ent) continue;
-        if (!opts.force && ent.nextAt && ent.nextAt > now) continue;
+        const dSnap = state.cur && state.cur.id === ent.id ? state.cur : loadDraft(ent.id);
+        const failPath = dSnap ? vaultPathOf(dSnap) : ent.id;
         try {
           results.push(await syncOneEntry(ent, opts));
         } catch (e) {
           const st = (e && e.status) || 0;
           if (st === 401 || st === 403 || st === 404) {
             syncRT.lastErr = "同步鉴权或目标不可用（HTTP " + st + "）：" + (e.message || "");
+            debugLog("ERR", "push auth/target failed", { status: st });
+            recordSyncHistory({
+              dir: "up", op: "error", path: failPath,
+              source: opts.source || ent.source || "sync",
+              detail: syncRT.lastErr,
+            });
             break;
           }
           ent.tries = (ent.tries || 0) + 1;
-          const wait = Math.min(60000, 1500 * Math.pow(2, Math.min(ent.tries - 1, 6)));
-          ent.nextAt = Date.now() + wait;
-          syncRT.lastErr = st ? "同步失败（HTTP " + st + "），稍后自动重试" : "网络不可用，已存入离线待发队列";
-          saveSyncQueue();
-          scheduleBackoff();
+          if (navigator.onLine === false) {
+            ent.nextAt = 0;
+            syncRT.lastErr = "网络不可用，待联网后自动同步";
+            saveSyncQueue();
+          } else if (ent.tries <= MAX_AUTO_TRIES) {
+            const wait = 2000 * Math.pow(3, ent.tries - 1);
+            ent.nextAt = Date.now() + wait;
+            syncRT.lastErr = st ? "同步失败（HTTP " + st + "），稍后重试" : "网络波动，稍后重试";
+            saveSyncQueue();
+            scheduleBackoff();
+          } else {
+            ent.exhausted = true;
+            ent.nextAt = 0;
+            syncRT.lastErr = "连续同步失败，已暂停自动重试（点击同步可重试）";
+            saveSyncQueue();
+          }
+          debugLog("ERR", "push error", { status: st, tries: ent.tries });
+          recordSyncHistory({
+            dir: "up", op: "error", path: failPath,
+            source: opts.source || ent.source || "sync",
+            detail: syncRT.lastErr + (e && e.message ? " (" + e.message + ")" : ""),
+          });
         }
       }
       return { ok: !syncRT.lastErr && !syncRT.conflict, results: results };
@@ -504,7 +885,10 @@ export async function syncFlush(opts) {
       renderSyncControls();
       const connSheet = $("#sheet-connectors");
       if (connSheet && connSheet.classList.contains("is-open")) renderConnectorsSheet();
-      if (syncRT.pending && navigator.onLine !== false) setTimeout(function () { syncFlush(); }, 80);
+      if (syncRT.pending && readyQueueKeys().length && navigator.onLine !== false) {
+        syncRT.pending = false;
+        syncFlush();
+      }
     }
   })();
   return syncRT.flushPromise;
@@ -512,27 +896,87 @@ export async function syncFlush(opts) {
 
 export function syncEnqueue(d, opts) {
   opts = opts || {};
-  if (!d || isBlank(d) || document.documentElement.classList.contains("is-vault")) return false;
+  if (!d || d.backupOf || isBlank(d) || document.documentElement.classList.contains("is-vault")) return false;
   if (!syncConfigured()) return false;
+  if (d.vault && !sameVault(d.vault, syncCfg)) {
+    if (opts.immediate) toast("稿件属于其他笔记库，请切回原连接");
+    return false;
+  }
+  if (d.vault?.conflict && !opts.forceOverwrite) {
+    if (opts.immediate) refreshConflict();
+    return false;
+  }
   const target = vaultPathOf(d);
-  const prev = syncQueue[d.id] || {};
-  const movedPath = prev.prevPath || (d.vault && d.vault.path && d.vault.path !== target ? d.vault.path : "");
-  const movedSha = prev.prevSha || (movedPath && d.vault ? d.vault.sha : "");
-  syncQueue[d.id] = { id: d.id, tries: 0, nextAt: 0, queuedAt: Date.now(), prevPath: movedPath, prevSha: movedSha };
+  const movedPath = sameVault(d.vault, syncCfg) && d.vault.path !== target ? d.vault.path : "";
+  const movedSha = movedPath ? d.vault.sha : "";
+  const isReady = !!(opts.immediate || opts.ready);
+  syncQueue[d.id] = {
+    id: d.id,
+    destination: vaultSource(syncCfg),
+    tries: 0,
+    nextAt: 0,
+    exhausted: false,
+    ready: isReady,
+    queuedAt: Date.now(),
+    prevPath: movedPath,
+    prevSha: movedSha,
+  };
   saveSyncQueue();
   renderSyncControls();
   clearTimeout(syncRT.timer);
-  if (opts.immediate) syncFlush({ force: true, forceOverwrite: !!opts.forceOverwrite });
-  else syncRT.timer = setTimeout(function () { syncFlush(); }, 1200);
+  if (opts.immediate) syncFlush({ force: true, resolveId: opts.forceOverwrite ? d.id : null });
+  else if (isReady) syncFlush();
   return true;
 }
 
-export function syncScheduleDraft(d) {
+export function syncScheduleDraft(d, opts) {
   if (!syncConfigured() || syncCfg.auto === false) { renderSyncControls(); return; }
-  syncEnqueue(d, { immediate: false });
+  syncEnqueue(d, { immediate: false, ready: !!(opts && opts.ready) });
+}
+
+export function syncCommitDraft(d, opts) {
+  opts = opts || {};
+  if (!syncConfigured() || syncCfg.auto === false) {
+    renderSyncControls();
+    return Promise.resolve({ ok: false, reason: "auto-off" });
+  }
+  let promoted = false;
+  if (opts.all) {
+    queueKeys().forEach(function (id) {
+      const ent = syncQueue[id];
+      if (!ent) return;
+      ent.ready = true;
+      ent.exhausted = false;
+      ent.tries = 0;
+      ent.nextAt = 0;
+      promoted = true;
+    });
+  } else if (d && d.id) {
+    const ent = syncQueue[d.id];
+    if (ent) {
+      ent.ready = true;
+      ent.exhausted = false;
+      ent.tries = 0;
+      ent.nextAt = 0;
+      promoted = true;
+    } else if (opts.always) {
+      return syncEnqueue(d, { immediate: true })
+        ? (syncRT.flushPromise || Promise.resolve({ ok: true }))
+        : Promise.resolve({ ok: false, reason: "skipped" });
+    }
+  }
+  if (!promoted) {
+    renderSyncControls();
+    return Promise.resolve({ ok: true, skipped: true });
+  }
+  saveSyncQueue();
+  renderSyncControls();
+  if (navigator.onLine === false) return Promise.resolve({ ok: false, reason: "offline" });
+  return syncFlush();
 }
 
 export function syncDropDraft(id) {
+  if (syncRT.conflict && syncRT.conflict.id === id) refreshConflict();
   if (syncQueue[id]) {
     delete syncQueue[id];
     saveSyncQueue();
@@ -559,6 +1003,7 @@ export function fromVaultRemote(text, relPath, sha, modeOverride) {
     cat: catOf(d),
     slug: slugOf(d),
     mode: useMode,
+    source: vaultSource({ ...syncCfg, mode: useMode }),
     dir: prefix,
     syncedAt: Date.now(),
     conflict: null,
@@ -566,58 +1011,217 @@ export function fromVaultRemote(text, relPath, sha, modeOverride) {
   return d;
 }
 
-export async function loadVaultPath(rawPath, modeOverride) {
+// Only explicit bindings identify legacy duplicates. Titles and generated slugs
+// are not sufficient evidence. Keep every body, including identical versions.
+function recoverDuplicatePaths() {
+  const owners = new Map();
+  const rank = d => [d.id === state.index.active, !!syncQueue[d.id], !!d.vault.conflict,
+    !d.archived, !!d.pinned].map(Number).join("");
+  for (const d of allLiveDrafts()) {
+    const v = d.vault;
+    if (!v?.path || d.backupOf || !sameVault(v, syncCfg)) continue;
+    const key = v.path;
+    const other = owners.get(key);
+    if (!other) { owners.set(key, d); continue; }
+    const keep = rank(d) > rank(other) ? d : other;
+    const copy = keep === d ? other : d;
+    owners.set(key, keep);
+    delete syncQueue[copy.id];
+    try {
+      archiveLocalCopy(copy, key, true);
+      saveSyncQueue();
+      toast("同路径稿件已保留在归档中：" + key);
+    } catch (e) {
+      toast("存储空间不足，已暂停重复稿上传");
+    }
+  }
+}
+
+function findArticle(path, cfg) {
+  const drafts = allLiveDrafts().filter(d => !d.backupOf);
+  return drafts.find(d => sameVault(d.vault, cfg) && d.vault.path === path)
+    || drafts.find(d => !d.vault && !isBlank(d) && vaultPathOf(d, cfg) === path);
+}
+
+// Hash before committing, then check the live draft again. A network response
+// or digest must never replace typing, a rename or a newer sync receipt.
+async function pullArticle(path, cfg, opts) {
+  const started = Date.now();
+  const source = vaultSource(cfg);
+  const before = findArticle(path, cfg);
+  const previous = before?.vault?.sha;
+  const reviewedText = opts.resolve && before ? buildFile(before) : null;
+  const got = cfg.mode === "cloud"
+    ? await hubPullFile(cfg.cloudUrl, path, !syncConfigured(cfg))
+    : await ghVaultPullFile(cfg.ghRepo, cfg.ghBranch, path);
+  if (!got.sha || typeof got.content !== "string") throw new Error("缺少远端版本或正文");
+  const next = fromVaultRemote(got.content, path, got.sha, cfg.mode);
+  next.vault.localSha = await gitBlobSha1(buildFile(next));
+  const draft = findArticle(path, cfg);
+  const text = draft ? buildFile(draft) : "";
+  const localSha = draft ? await gitBlobSha1(text) : "";
+  const live = findArticle(path, cfg);
+  if (vaultSource({ ...syncCfg, mode: cfg.mode }) !== source ||
+      (opts.batch && cfg.mode !== syncCfg.mode) || (opts.id && live?.id !== opts.id) ||
+      (before && before.id !== live?.id) || previous !== live?.vault?.sha ||
+      draft?.id !== live?.id || (live && buildFile(live) !== text) || syncRT.busy) {
+    return { ok: false, reason: "changed" };
+  }
+  const v = live?.vault;
+  const samePath = !live || vaultPathOf(live, cfg) === path;
+  const equal = samePath && (localSha === got.sha || localSha === next.vault.localSha);
+  const clean = v && samePath && !v.conflict && localSha === (v.localSha || v.sha);
+  const resolve = opts.resolve && reviewedText === text && live?.id === opts.resolve.id &&
+    got.sha === opts.resolve.remoteSha && v?.conflict?.remoteSha === got.sha;
+  if (live && !equal && !resolve && !v?.conflict && v?.sha === got.sha) {
+    return { ok: true, draft: live, unchanged: true, dirty: !clean };
+  }
+  if (live && !equal && !clean && !resolve) {
+    const cf = { path, remoteSha: got.sha, remoteContent: got.content, localSha };
+    persistVaultMetaQuiet(live.id, d => {
+      d.vault = { ...(v || next.vault), sha: v?.sha || "", source, conflict: cf };
+    });
+    syncDropDraft(live.id);
+    refreshConflict();
+    renderSyncControls();
+    return { ok: false, reason: "conflict", id: live.id };
+  }
+  if (live) {
+    if (resolve && !equal) archiveLocalCopy(live, path);
+    for (const key of ["id", "created", "sortRank", "blogPublish", "caret", "pub", "src"]) next[key] = live[key];
+    if (equal) next.updated = live.updated;
+  }
+  const result = equal ? { ...live, vault: next.vault, syncDirty: false } : next;
+  if (equal) result.vault.localSha = localSha;
+  store.set("d." + result.id, result);
+  if (state.cur?.id === result.id) {
+    clearTimeout(state.saveTimer);
+    state.dirty = false;
+    _regHooks.openDraft(result, true);
+  }
+  syncDropDraft(result.id);
+  refreshConflict();
+  syncRT.lastOkAt = Date.now();
+  syncRT.lastReceipt = "↓ " + path + " (" + shortSha(got.sha) + ")";
+  if (!equal) {
+    const df = formatDiffText(text, got.content);
+    recordSyncHistory({
+      dir: "down", op: live ? "update" : "create", path, prevSha: localSha, newSha: got.sha,
+      added: df.added, removed: df.removed, diffText: df.diffText,
+      durationMs: Date.now() - started, source: opts.batch ? "pull" : "open",
+    });
+  }
+  return { ok: true, draft: result, unchanged: equal, updated: !!live && !equal, created: !live };
+}
+
+export async function loadVaultPath(rawPath, modeOverride, opts = {}) {
   const path = normVaultPath(rawPath);
   if (!path) return { ok: false, reason: "invalid" };
-  const useMode = modeOverride || (syncCfg.mode === "github" ? "github" : (syncCfg.mode === "cloud" || resolveCloudBase(syncCfg.cloudUrl)) ? "cloud" : "github");
+  if (!saveNow()) return { ok: false, reason: "storage" };
+  const mode = modeOverride || (syncCfg.mode === "off" ? (resolveCloudBase(syncCfg.cloudUrl) ? "cloud" : "github") : syncCfg.mode);
   try {
-    let got;
-    if (useMode === "cloud") {
-      got = await hubPullFile(syncCfg.cloudUrl, path, !syncConfigured(syncCfg));
-    } else {
-      got = await ghVaultPullFile(syncCfg.ghRepo, syncCfg.ghBranch, path);
-    }
-    const content = got.content || "";
-    const sha = got.sha || "";
-    const existing = allLiveDrafts().filter(function (x) { return x.vault && x.vault.path === path; })[0];
-    if (existing) {
-      if (existing.vault.sha === sha) {
-        _regHooks.openDraft(existing, true);
-        _regHooks.setView("write");
-        _regHooks.hideSheet(false);
-        toast("已打开「" + path + "」");
-        return { ok: true, id: existing.id, path: path };
+    const { draft, ...result } = await pullArticle(path, { ...syncCfg, mode }, opts);
+    if (!result.ok) {
+      if (result.reason === "conflict") {
+        _regHooks.showSheet("connectors");
+        renderSyncConflictMsg(syncRT.conflict);
       }
-      if (existing.updated <= (existing.vault.syncedAt || 0)) {
-        const refreshed = fromVaultRemote(content, path, sha, useMode);
-        refreshed.id = existing.id;
-        refreshed.created = existing.created;
-        refreshed.blogPublish = false;
-        _regHooks.openDraft(refreshed, true);
-        store.set("d." + refreshed.id, refreshed);
-        _regHooks.setView("write");
-        _regHooks.hideSheet(false);
-        toast("已刷新远端最新版本");
-        return { ok: true, id: refreshed.id, path: path };
-      }
+      toast(result.reason === "conflict" ? "两边都有改动，请核对差异" : "同步期间稿件有变化，请重试");
+      return result;
     }
-    const loaded = fromVaultRemote(content, path, sha, useMode);
-    _regHooks.openDraft(loaded, true);
-    store.set("d." + loaded.id, loaded);
-    if (state.index.ids.indexOf(loaded.id) < 0) {
-      state.index.ids.push(loaded.id);
-      state.index.active = loaded.id;
-      writeIndex();
+    if (state.cur?.id !== draft.id) {
+      if (!saveNow()) return { ok: false, reason: "storage" };
+      _regHooks.openDraft(draft, true);
     }
-    const dn = $("#draft-n");
-    if (dn) dn.textContent = state.index.ids.length;
     _regHooks.setView("write");
     _regHooks.hideSheet(false);
-    toast("已从远端笔记库载入 " + path);
-    return { ok: true, id: loaded.id, path: path };
+    renderSyncControls();
+    toast(result.dirty ? "已保留本机改动" : "已打开「" + path + "」");
+    return { ...result, id: draft.id, path };
   } catch (e) {
     toast("载入失败：" + (e && e.message || e));
     return { ok: false, reason: "error", status: e && e.status };
+  }
+}
+
+export async function syncPullFromRemote(opts) {
+  opts = opts || {};
+  const cfg = Object.assign({}, syncCfg);
+  if (!syncConfigured(cfg)) {
+    renderSyncMsg("bad", "请先启用并配置同步连接器。");
+    return { ok: false, reason: "unconfigured" };
+  }
+  const started = Date.now();
+  debugLog("PULL", "syncPullFromRemote start", { mode: cfg.mode, force: !!opts.force });
+  try {
+    let mdItems = [];
+    let head = "";
+    if (cfg.mode === "cloud") {
+      const tr = await hubPullTree(cfg.cloudUrl);
+      syncRT.remoteAssets = tr.assetMap;
+      mdItems = tr.mdItems || [];
+      head = tr.head || "";
+    } else {
+      mdItems = await ghVaultPullTree(cfg.ghRepo, cfg.ghBranch, cfg.ghDir);
+    }
+    const remoteByPath = {};
+    mdItems.forEach(function (it) {
+      const np = normVaultPath(it.path) || it.path;
+      remoteByPath[np] = it;
+    });
+    syncRT.connInfo.ok = true;
+    syncRT.connInfo.url = cfg.mode === "cloud" ? (cfg.cloudUrl || "/") : cfg.ghRepo;
+    if (head) syncRT.connInfo.head = head;
+    syncRT.connInfo.lastPingAt = Date.now();
+    syncRT.connInfo.pingMs = Date.now() - started;
+
+    const updated = [];
+    const skippedDirty = [];
+    const missingRemote = [];
+    let unchanged = 0;
+
+    const seen = new Set();
+    for (const d of allLiveDrafts()) {
+      if (d.backupOf || isBlank(d) || (d.vault && !sameVault(d.vault, cfg))) continue;
+      const path = d.vault?.path || vaultPathOf(d, cfg);
+      if (seen.has(path)) continue;
+      seen.add(path);
+      const rem = remoteByPath[path];
+      if (!rem) {
+        if (d.vault) missingRemote.push(path);
+        continue;
+      }
+      if (rem.sha && rem.sha === d.vault?.sha && !d.vault.conflict) {
+        if (syncQueue[d.id] || d.syncDirty) skippedDirty.push(path);
+        else unchanged++;
+        continue;
+      }
+      const result = await pullArticle(path, cfg, { batch: true, id: d.id });
+      if (result.updated) updated.push(path);
+      else if (result.unchanged) unchanged++;
+      else skippedDirty.push(path);
+    }
+
+    saveSyncQueue();
+    syncRT.lastErr = "";
+    syncRT.lastOkAt = Date.now();
+    const totalMs = Date.now() - started;
+    syncRT.lastReceipt = "↓ 拉取更新 " + updated.length + " 篇 · " + totalMs + "ms";
+    renderConnectorsSheet();
+    const summaryParts = [
+      "已从远端核对完成（" + totalMs + "ms）：更新 <b>" + updated.length + "</b> 篇，已是最新 " + unchanged + " 篇",
+    ];
+    if (skippedDirty.length) summaryParts.push("跳过本地未传 " + skippedDirty.length + " 篇（<code>" + esc(skippedDirty.join("、")) + "</code>）");
+    if (missingRemote.length) summaryParts.push("远端已不存在 " + missingRemote.length + " 篇（<code>" + esc(missingRemote.join("、")) + "</code>，本机已保留）");
+    renderSyncMsg("ok", summaryParts.join("；") + "。");
+    toast("已更新 " + updated.length + " 篇，保留本机改动 " + skippedDirty.length + " 篇");
+    return { ok: true, updated: updated, unchanged: unchanged, skippedDirty: skippedDirty, missingRemote: missingRemote, durationMs: totalMs };
+  } catch (e) {
+    syncRT.lastErr = "拉取远端失败：" + ((e && e.message) || e);
+    debugLog("ERR", "syncPullFromRemote failed", { status: e && e.status });
+    renderConnectorsSheet();
+    renderSyncMsg("bad", esc(syncRT.lastErr));
+    return { ok: false, reason: "error", message: syncRT.lastErr };
   }
 }
 
@@ -717,6 +1321,8 @@ export function prepareRemoteSheet(preferredSrc) {
 export function initConnectors() {
   syncCfg = loadSyncCfg();
   syncQueue = store.get("syncQueue") || {};
+  recoverDuplicatePaths();
+  refreshConflict();
   setGhTarget(syncCfg.pubRepo, syncCfg.pubBase);
   renderSyncControls();
 }
@@ -826,15 +1432,37 @@ export function bindConnectors() {
       renderSyncMsg("bad", "请填写 Hub 地址与 Sync Token。");
       return;
     }
+    const t0 = Date.now();
     try {
       const ping = await hubPing(syncCfg.cloudUrl);
+      const pingMs = Date.now() - t0;
       syncRT.lastErr = "";
       syncRT.lastOkAt = Date.now();
+      syncRT.connInfo = {
+        ok: true,
+        url: syncCfg.cloudUrl || "/",
+        head: (ping && ping.head) || "",
+        rebuilding: !!(ping && ping.rebuilding),
+        lastBuildAt: (ping && ping.last_build_at) || 0,
+        lastPingAt: Date.now(),
+        pingMs: pingMs,
+      };
+      debugLog("PING", "connected (" + pingMs + "ms)", {
+        head: shortSha(ping && ping.head),
+        rebuilding: !!(ping && ping.rebuilding),
+        historyCount: (ping && ping.history_count) || 0,
+      });
       renderConnectorsSheet();
-      renderSyncMsg("ok", "已连接（HEAD <code>" + esc((ping && ping.head) || "-") + "</code>）。");
-      syncFlush({ force: true });
+      renderSyncMsg(
+        "ok",
+        "已连接（HEAD <code>" + esc((ping && ping.head) || "-") + "</code> · " + pingMs + "ms" +
+        (ping && ping.history_count ? " · 远端记录 " + ping.history_count + " 条" : "") + "）。"
+      );
+      syncFlush({ force: true, source: "save" });
     } catch (e) {
+      syncRT.connInfo.ok = false;
       syncRT.lastErr = (e && e.message) || "连接失败";
+      debugLog("ERR", "ping failed", { status: e && e.status });
       renderConnectorsSheet();
       renderSyncMsg("bad", "连接失败：" + esc(syncRT.lastErr));
     }
@@ -854,14 +1482,26 @@ export function bindConnectors() {
       renderSyncMsg("bad", "请先在上方配置可用 GitHub PAT。");
       return;
     }
+    const t0 = Date.now();
     try {
       const meta = await ghVaultPing(syncCfg.ghRepo);
+      const pingMs = Date.now() - t0;
       syncRT.lastErr = "";
       syncRT.lastOkAt = Date.now();
+      syncRT.connInfo = {
+        ok: true,
+        url: syncCfg.ghRepo + "@" + (syncCfg.ghBranch || "main"),
+        head: "",
+        rebuilding: false,
+        lastBuildAt: 0,
+        lastPingAt: Date.now(),
+        pingMs: pingMs,
+      };
       renderConnectorsSheet();
-      renderSyncMsg("ok", "已连接：<code>" + esc((meta && meta.full_name) || syncCfg.ghRepo) + "</code>。");
-      syncFlush({ force: true });
+      renderSyncMsg("ok", "已连接：<code>" + esc((meta && meta.full_name) || syncCfg.ghRepo) + "</code>（" + pingMs + "ms）。");
+      syncFlush({ force: true, source: "save" });
     } catch (e) {
+      syncRT.connInfo.ok = false;
       syncRT.lastErr = ghMsg(e, syncCfg.ghRepo);
       renderConnectorsSheet();
       renderSyncMsg("bad", "验证失败：" + esc(syncRT.lastErr));
@@ -878,6 +1518,15 @@ export function bindConnectors() {
     renderSyncMsg("ok", "已保存目标：<code>" + esc(repoSlugOf(GH) + "@" + GH.base) + "</code>。");
   });
 
+  const pullNowBtn = $("#btn-sync-pull-now");
+  if (pullNowBtn) {
+    pullNowBtn.addEventListener("click", function () {
+      readConnectorsInputs();
+      saveNow();
+      syncPullFromRemote();
+    });
+  }
+
   $("#btn-sync-pull").addEventListener("click", function () {
     readConnectorsInputs();
     _rmSource = syncCfg.mode === "github" ? "gh-vault" : "hub";
@@ -886,13 +1535,16 @@ export function bindConnectors() {
 
   $("#btn-sync-flush").addEventListener("click", function () {
     saveNow();
+    debugLog("TRIG", "manual flush button clicked");
     syncEnqueue(state.cur, { immediate: true });
   });
 
   $("#btn-sync-now").addEventListener("click", function () {
     saveNow();
+    debugLog("TRIG", "manual sync-now button clicked");
     syncEnqueue(state.cur, { immediate: true });
-    toast("正在同步 " + vaultPathOf(state.cur));
+    if (state.cur?.vault?.conflict) _regHooks.showSheet("connectors");
+    else if (syncQueue[state.cur?.id]) toast("正在同步 " + vaultPathOf(state.cur));
   });
 
   $("#btn-sync-clear").addEventListener("click", function () {
@@ -906,12 +1558,91 @@ export function bindConnectors() {
     syncQueue = {};
     saveSyncQueue();
     syncRT.lastErr = "";
+    syncRT.lastReceipt = "";
     syncRT.conflict = null;
     syncRT.remoteAssets = null;
+    syncRT.connInfo = { ok: false, url: "", head: "", rebuilding: false, lastBuildAt: 0, lastPingAt: 0, pingMs: 0 };
     _rmVaultItems = [];
     if ($("#rm-vault-list")) $("#rm-vault-list").innerHTML = "";
     renderConnectorsSheet();
     renderSyncMsg("ok", "已清除这台设备上的 Vault 同步配置与 Sync Token。");
+  });
+
+  /* Update History tabs, pagination & DEBUG toggle */
+  const shTab = $("#sh-tab");
+  if (shTab) {
+    shTab.addEventListener("click", function (e) {
+      const b = e.target.closest("button[data-sh-tab]");
+      if (!b) return;
+      syncRT.historyTab = b.dataset.shTab;
+      syncRT.historyPage = 1;
+      renderSyncHistory();
+      if (syncRT.historyTab === "remote" && !syncRT.remoteHistory.length && hubConfigured(syncCfg)) {
+        loadRemoteHistory(50);
+      }
+    });
+  }
+  const shList = $("#sync-history-list");
+  if (shList) {
+    shList.addEventListener("click", function (e) {
+      const b = e.target.closest("button[data-sh-page]");
+      if (!b || b.disabled) return;
+      const cur = syncRT.historyPage || 1;
+      syncRT.historyPage = b.dataset.shPage === "next" ? cur + 1 : Math.max(1, cur - 1);
+      renderSyncHistory();
+    });
+  }
+  const shRef = $("#btn-sh-refresh");
+  if (shRef) {
+    shRef.addEventListener("click", function () {
+      syncRT.historyPage = 1;
+      if (syncRT.historyTab === "remote") loadRemoteHistory(50);
+      else renderSyncHistory();
+    });
+  }
+  const shClr = $("#btn-sh-clear");
+  if (shClr) {
+    shClr.addEventListener("click", function () {
+      syncRT.historyPage = 1;
+      clearSyncHistory();
+      renderSyncHistory();
+      toast("已清空本机同步历史");
+    });
+  }
+  const dbgSw = $("#sync-debug");
+  if (dbgSw) {
+    dbgSw.addEventListener("change", function () {
+      setDebugEnabled(this.checked);
+      renderSyncDebug();
+    });
+  }
+  const dbgCopy = $("#btn-debug-copy");
+  if (dbgCopy) {
+    dbgCopy.addEventListener("click", function () {
+      const text = formatDebugText();
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { toast("已复制 DEBUG 日志"); }, function () { toast("复制失败"); });
+      } else {
+        toast("当前环境不支持剪贴板复制");
+      }
+    });
+  }
+  const dbgClear = $("#btn-debug-clear");
+  if (dbgClear) {
+    dbgClear.addEventListener("click", function () {
+      clearDebugLines();
+      renderSyncDebug();
+      toast("已清空 DEBUG 日志");
+    });
+  }
+
+  subscribeSyncLog(function () {
+    const connSheet = $("#sheet-connectors");
+    if (connSheet && connSheet.classList.contains("is-open")) {
+      renderSyncStatusCard();
+      if (syncRT.historyTab === "local") renderSyncHistory();
+      renderSyncDebug();
+    }
   });
 
   /* Deliver sheet blog staging switch */
@@ -936,23 +1667,32 @@ export function bindConnectors() {
     if (b) loadVaultPath(b.dataset.syncOpen, _rmSource === "hub" ? "cloud" : "github");
   });
 
-  $("#sync-msg").addEventListener("click", function (e) {
-    if (e.target.id === "btn-sync-use-remote" && syncRT.conflict) {
-      loadVaultPath(syncRT.conflict.path);
-      syncRT.conflict = null;
-      syncRT.lastErr = "";
-      renderConnectorsSheet();
-    } else if (e.target.id === "btn-sync-force-push" && syncRT.conflict) {
-      saveNow();
-      syncEnqueue(state.cur, { immediate: true, forceOverwrite: true });
+  $("#sync-conflict").addEventListener("click", async function (e) {
+    const cf = syncRT.conflict;
+    if (!cf || syncRT.busy || !e.target.closest("button") || !saveNow()) return;
+    const d = liveDraft(cf.id);
+    if (!d || d.vault?.conflict?.remoteSha !== cf.remoteSha || !sameVault(d.vault, syncCfg)) return;
+    if (e.target.id === "btn-sync-use-remote") {
+      await loadVaultPath(cf.path, d.vault.mode, { resolve: cf });
+    } else if (e.target.id === "btn-sync-force-push") {
+      if (!cf.remoteSha || vaultPathOf(d) !== cf.path) return toast("请重新打开远端文件核对路径和版本");
+      if (confirm("确认用本机稿件覆盖远端 " + cf.path + "？")) {
+        syncEnqueue(d, { immediate: true, forceOverwrite: true });
+      }
     }
   });
 
   window.addEventListener("online", function () {
-    if (queueKeys().length) syncFlush({ force: true });
+    debugLog("NET", "online event fired", { ready: readyQueueKeys().length });
+    if (readyQueueKeys().length) syncFlush({ resetBackoff: true, source: "online" });
   });
   document.addEventListener("visibilitychange", function () {
-    if (!document.hidden && queueKeys().length && navigator.onLine !== false) syncFlush();
+    if (document.hidden || navigator.onLine === false) return;
+    const due = readyQueueKeys().some(function (k) {
+      const ent = syncQueue[k];
+      return ent && !ent.exhausted && (!ent.nextAt || ent.nextAt <= Date.now());
+    });
+    if (due) syncFlush({ source: "resume" });
   });
 }
 
@@ -975,22 +1715,38 @@ export function buildSyncApi() {
         pubTarget: repoSlugOf(GH) + "@" + GH.base,
         busy: syncRT.busy,
         queueCount: queueKeys().length,
+        readyCount: readyQueueKeys().length,
         queuedIds: queueKeys(),
         lastOkAt: syncRT.lastOkAt,
         lastErr: syncRT.lastErr,
+        lastReceipt: syncRT.lastReceipt,
+        connInfo: Object.assign({}, syncRT.connInfo),
         conflict: syncRT.conflict,
       };
+    },
+    commit: function (d, opts) {
+      saveNow();
+      return syncCommitDraft(d || state.cur, opts);
     },
     now: function (opts) {
       saveNow();
       if (!syncEnqueue(state.cur, { immediate: true, forceOverwrite: !!(opts && opts.forceOverwrite) })) {
-        return Promise.resolve({ ok: false, reason: "skipped" });
+        return Promise.resolve({ ok: false, reason: state.cur?.vault?.conflict ? "conflict" : "skipped" });
       }
       return syncRT.flushPromise || Promise.resolve({ ok: true });
     },
     flush: syncFlush,
     pull: function (srcMode) { return syncPullList(srcMode); },
+    pullUpdates: syncPullFromRemote,
     open: loadVaultPath,
+    history: getSyncHistory,
+    remoteHistory: loadRemoteHistory,
+    clearHistory: clearSyncHistory,
+    debug: function (on) {
+      if (typeof on === "boolean") { setDebugEnabled(on); renderSyncDebug(); }
+      return isDebugEnabled();
+    },
+    debugLog: getDebugLines,
     pathOf: vaultPathOf,
     blobSha: gitBlobSha1,
     effectiveView: function (d) { return effectiveView(d || state.cur); },

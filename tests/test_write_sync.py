@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT))
 
 from util import block_external  # noqa: E402
 from generator import server as serve  # noqa: E402
+from generator.writer_bundle import bundle_writer_html  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 PORT = 8199
@@ -63,7 +64,7 @@ class CloudHubMock:
             return route.fulfill(
                 status=200,
                 content_type="text/html; charset=utf-8",
-                body=(ROOT / "docs" / "tools" / "write.html").read_bytes(),
+                body=bundle_writer_html(ROOT).encode(),
             )
         if u.path.startswith("/notes/write/"):
             rel = u.path[len("/notes/write/"):] or "index.html"
@@ -407,6 +408,104 @@ def main() -> None:
         conflict_keys = [k for k in hub.files if k.startswith("conflicts/")]
         check("Repeated sync retries produce 0 duplicate conflict files",
               len(conflict_keys) == 1, repr(conflict_keys))
+
+        check("Retry never turns a 409 into an overwrite",
+              "Obsidian 端修改后" in hub.files[cur_path] and not hub.calls)
+        pg2.reload()
+        pg2.wait_for_function("() => !!window.__pilogWrite")
+        check("Conflict survives restart", pg2.evaluate("!!__pilogWrite.sync.status().conflict"))
+        pg2.evaluate("__pilogWrite.sync.config({auto: false})")
+        pg2.fill("#f-body", "new offline changes")
+        pg2.evaluate("__pilogWrite.sync.now()")
+        check("Editing a conflicted draft cannot implicitly resolve it",
+              "Obsidian 端修改后" in hub.files[cur_path] and sum(k.startswith("conflicts/") for k in hub.files) == 1)
+        pg2.click("#status-pill")
+        pg2.click("#btn-sync-use-remote")
+        pg2.wait_for_function("() => !__pilogWrite.current().vault.conflict")
+        check("Use remote refreshes in place and archives latest local text",
+              "Obsidian 端修改后" in pg2.input_value("#f-body") and pg2.evaluate("""path => {
+                const ids = JSON.parse(localStorage['pilog.write.index']).ids;
+                return ids.some(id => {
+                  const d = JSON.parse(localStorage['pilog.write.d.'+id]);
+                  return d.backupOf === path && d.archived && !d.vault && d.body === 'new offline changes';
+                });
+              }""", cur_path))
+
+        print("4b. Single and batch pull share one binding per path")
+        path = "posts/toy/sample-a.md"
+        other = "posts/toy/sample-b.md"
+        header = "---\ntitle: Sample draft\npin: true\n---\n\n"
+        hub.files[path] = header + "old"
+        hub.files[other] = header + "another"
+        def open_file(name):
+            return pg2.evaluate("p => __pilogWrite.sync.open(p)", name)
+        def drafts():
+            return pg2.evaluate("""() => JSON.parse(localStorage['pilog.write.index']).ids
+                .map(id => JSON.parse(localStorage['pilog.write.d.'+id]))""")
+        check("Diagnostics stay empty by default", pg2.evaluate("__pilogWrite.sync.debugLog().length === 0"))
+        pg2.evaluate("__pilogWrite.sync.debug(true)")
+        first = open_file(path)["id"]
+        second = open_file(other)["id"]
+        check("Same title, different files stay separate",
+              first != second and all(d["title"] == "Sample draft" and d["pinned"]
+                                      for d in drafts() if d["id"] in (first, second)))
+        lines = pg2.evaluate("__pilogWrite.sync.debugLog()")
+        check("Diagnostics exclude file names and content", len(lines) > 1 and
+              all(x not in str(lines) for x in ("sample-a", "sample-b", "Sample draft", hub.token)))
+        pg2.evaluate("__pilogWrite.sync.debug(false)")
+        check("Disabling diagnostics clears the buffer", not pg2.evaluate("__pilogWrite.sync.debugLog()"))
+        open_file(path)
+        pg2.fill("#f-body", "local fast edit")
+        hub.files[path] = header + "remote edit"
+        check("Fast local edit vs remote edit produces a conflict",
+              open_file(path).get("reason") == "conflict" and pg2.input_value("#f-body") == "local fast edit")
+        open_file(path)
+        res = pg2.evaluate("__pilogWrite.sync.pullUpdates()")
+        check("Repeated open or pull cannot clone a dirty article",
+              path in res["skippedDirty"] and len([d for d in drafts() if (d.get("vault") or {}).get("path") == path]) == 1)
+        hub.files[path] = header + "remote advanced again"
+        pg2.click("#btn-sync-use-remote")
+        pg2.wait_for_function("() => __pilogWrite.current().vault.conflict?.remoteContent.includes('advanced')")
+        check("A stale resolution requires a new comparison", pg2.input_value("#f-body") == "local fast edit")
+        pg2.click("#btn-sync-use-remote")
+        pg2.wait_for_function("() => !__pilogWrite.current().vault.conflict")
+        check("Latest remote adopted under the original ID", pg2.evaluate("__pilogWrite.current().id") == first)
+        pg2.evaluate("""() => {
+          const key = 'pilog.write.index';
+          const idx = JSON.parse(localStorage[key]);
+          const old = {...__pilogWrite.current(), id:'older-copy', body:'shorter version', pin:false, pinned:false};
+          idx.ids.push(old.id, idx.active);
+          localStorage[key] = JSON.stringify(idx);
+          localStorage['pilog.write.d.'+old.id] = JSON.stringify(old);
+        }""")
+        for _ in range(2):
+            pg2.reload()
+            pg2.wait_for_function("() => !!window.__pilogWrite")
+        ds = drafts()
+        check("Legacy duplicate migration is idempotent, retaining both bodies",
+              sum((d.get("vault") or {}).get("path") == path for d in ds) == 1 and
+              any(d["id"] == "older-copy" and d["archived"] and d["body"] == "shorter version"
+                  and d.get("backupOf") == path and not d.get("vault") for d in ds) and
+              pg2.evaluate("__pilogWrite.current().id") == first)
+        hub.files[path] = header + "new clean version"
+        pg2.evaluate("__pilogWrite.sync.pullUpdates()")
+        check("Clean pull updates only the owner and keeps independent namesakes",
+              "new clean version" in pg2.input_value("#f-body") and
+              any(d["id"] == second and "another" in d["body"] for d in drafts()))
+        pg2.fill("#f-body", "offline A")
+        hub.files[path] = header + "changed A"
+        pg2.evaluate("__pilogWrite.sync.now()")
+        pg2.evaluate("id => __pilogWrite.open(id)", second)
+        pg2.fill("#f-body", "unsent B")
+        pg2.evaluate("__pilogWrite.sync.config({auto:true})")
+        pg2.evaluate("__pilogWrite.stage(true)")
+        pg2.click("#status-pill")
+        pg2.once("dialog", lambda dialog: dialog.accept())
+        pg2.click("#btn-sync-force-push")
+        pg2.wait_for_function("() => !__pilogWrite.sync.status().busy")
+        check("Resolve targets the conflicted draft only, not the editor or the whole queue",
+              "offline A" in hub.files[path] and "another" in hub.files[other])
+        pg2.evaluate("__pilogWrite.sync.now()")
 
         # ---- 5. GitHub Direct Vault sync (0 write/ branches, 0 PRs) ----
         print("5. GitHub Direct Vault sync")

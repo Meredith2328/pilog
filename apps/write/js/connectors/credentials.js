@@ -1,4 +1,5 @@
 import { TOKEN_KEY, CLOUD_TOKEN_KEY, GH_DEFAULT } from "../constants.js";
+import { debugLog } from "./history.js";
 
 export const GH = {
   api: GH_DEFAULT.api,
@@ -149,18 +150,27 @@ export function cloudReq(baseUrl, method, endpoint, data, anon) {
   const base = String(baseUrl || "").trim().replace(/\/+$/, "");
   if (!base) return Promise.reject(new GhError(-1, "未填写云端 Hub 地址"));
   const token = anon ? "" : cloudTok.get();
+  const route = endpoint.split("?")[0];
   if (!token && !anon) return Promise.reject(new GhError(-1, "未设置 Sync Token"));
-  if (navigator.onLine === false) return Promise.reject(new GhError(0, "offline"));
+  if (navigator.onLine === false) {
+    debugLog("HTTP", method + " " + route + " -> offline");
+    return Promise.reject(new GhError(0, "offline"));
+  }
   const headers = {};
   if (token) headers.Authorization = "Bearer " + token;
   if (data !== undefined && data !== null) headers["Content-Type"] = "application/json";
+  const isNative = !!(window.Capacitor || (window.PilogPlatform && window.PilogPlatform.isNative));
+  headers["X-Client-Id"] = isNative ? "pilog-write-android" : "pilog-write-web";
   const ac = typeof AbortController === "function" ? new AbortController() : null;
-  const timer = ac ? setTimeout(function () { ac.abort(); }, 12000) : 0;
+  const timer = ac ? setTimeout(function () { ac.abort(); }, 15000) : 0;
   const targetUrl = base + endpoint;
+  const started = Date.now();
+  const bodyStr = data != null ? JSON.stringify(data) : undefined;
+  debugLog("HTTP", "-> " + method + " " + route, bodyStr ? { bytes: bodyStr.length } : null);
   return window.fetch(targetUrl, {
     method: method,
     headers: headers,
-    body: data != null ? JSON.stringify(data) : undefined,
+    body: bodyStr,
     mode: "cors",
     credentials: "omit",
     referrerPolicy: "no-referrer",
@@ -169,14 +179,20 @@ export function cloudReq(baseUrl, method, endpoint, data, anon) {
   }).then(function (r) {
     clearTimeout(timer);
     return r.text().then(function (t) {
+      const ms = Date.now() - started;
       let j = null;
       try { j = t ? JSON.parse(t) : null; } catch (e) { j = null; }
+      debugLog("HTTP", "<- " + r.status + " " + method + " " + route + " (" + ms + "ms)",
+        { bytes: t ? t.length : 0 });
       if (!r.ok) throw new GhError(r.status, (j && (j.error || j.message)) || r.statusText, j);
       return j;
     });
   }, function (err) {
     clearTimeout(timer);
     if (err instanceof GhError) throw err;
-    throw new GhError(0, (err && err.name === "AbortError") ? "timeout" : "network");
+    const ms = Date.now() - started;
+    const reason = (err && err.name === "AbortError") ? "timeout" : "network";
+    debugLog("HTTP", "!! " + reason + " " + method + " " + route + " (" + ms + "ms)");
+    throw new GhError(0, reason);
   });
 }

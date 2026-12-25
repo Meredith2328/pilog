@@ -1,15 +1,15 @@
 # pilog write — Android app
 
-This is the pilog write page (`tools/write.html`) packaged as an offline Android
+This is the pilog write page (`apps/write/`) packaged as an offline Android
 app with Capacitor. See [PRODUCT.md](PRODUCT.md) for scope and why it is built
 this way. The Python site and generator are untouched; the app only reaches
 `blogs/` through GitHub PRs.
 
 ```
 mobile/
-├── scripts/build-web.mjs   # tools/write.html + site fonts + web/ → www/ (generated)
+├── scripts/build-web.mjs   # apps/write/ + site fonts + web/ → www/ (generated)
 ├── scripts/smoke.mjs       # browser test of the bridge under a fake Capacitor runtime
-├── web/native.js           # bridge: .md mirror, image assets, vault, Keystore token, export, piwiki stub
+├── web/platform-android.js           # bridge: .md mirror, image assets, vault, Keystore token, export, piwiki stub
 ├── web/native.css
 ├── capacitor.config.json
 └── android/                # Capacitor native project (+ PilogSecurePlugin.java)
@@ -28,7 +28,7 @@ npm run apk
 # → mobile/android/app/build/outputs/apk/release/app-release.apk   (~1 MB)
 ```
 
-`npm run apk` rebuilds `www/` from the current `tools/write.html`, runs
+`npm run apk` rebuilds `www/` from the current `apps/write/`, runs
 `cap sync`, then runs the platform's Gradle wrapper with `:app:assembleRelease`. The release build is
 shrunk with R8 and resource shrinking, and uses the fixed signing key described
 below. `npm run apk:debug` builds an unshrunk, inspectable
@@ -36,25 +36,42 @@ below. `npm run apk:debug` builds an unshrunk, inspectable
 Android Studio, run `npm run sync` and then open `mobile/android`.
 
 `www/` is generated and gitignored; there is no copy of the write UI under
-`mobile/`. Any change to `tools/write.html` reaches the app the next time you run
+`mobile/`. Any change to `apps/write/` reaches the app the next time you run
 `npm run apk` or `npm run sync`, and an installed APK keeps the version it was built with.
 
-## Signing and GitHub builds
+## Signing and distribution
 
-Local builds use `~/.android/debug.keystore`, or the file specified by
-`PILOG_ANDROID_KEYSTORE`. Both release and debug APKs use that same file.
-The key alias and passwords are `androiddebugkey` and `android`.
-Gradle verifies its certificate against `signing-certificate.sha256` before
-building. A missing key or a different certificate stops the build.
+The server static directory is the primary distribution channel. GitHub holds
+a source backup. The two channels use the same Android package name. Install
+updates signed by the certificate already on the device.
 
-To build on another computer, copy the existing keystore there and use it via
-the same path or `PILOG_ANDROID_KEYSTORE`.
+| PILOG_SIGNING_CHANNEL | Expected certificate SHA-256 | Origin |
+| --- | --- | --- |
+| server (default) | signing-certificate.sha256 | static 0.6.6 |
+| github (legacy only) | signing-certificate-github.sha256 | GitHub 0.6.2 voice |
 
-The `Build Android APK` GitHub Actions workflow builds on changes to the mobile
-app, write page, or bundled fonts. It restores the same keystore from the
-repository secret `PILOG_ANDROID_KEYSTORE_BASE64`, verifies the signature, and
-uploads the APK as the `pilog-write-apk` artifact. Download it from the run's
-Artifacts section. The artifact is retained for 90 days.
+Set PILOG_ANDROID_KEYSTORE to the existing private keystore on the signing host.
+Gradle verifies the alias and fingerprint before building. The original local
+defaults remain supported. Custom keys may set PILOG_KEY_ALIAS,
+PILOG_STORE_PASSWORD and PILOG_KEY_PASSWORD through the build environment.
+Keep keys and passwords outside the source tree and the static directory.
+
+On the signing host, run scripts/backup-signing.sh for each available channel.
+It checks the selected certificate, requests an independent GnuPG passphrase,
+verifies the decrypted bytes against the original, and prints the encrypted
+backup path. Keep the passphrase in a separate password manager. Upload only
+the encrypted archive to private storage. Public certificates alone cannot
+sign an update.
+
+## Draft recovery in 0.6.7
+
+A vault file belongs to a specific Hub or repository and branch. On startup,
+old drafts bound to one path keep a single working copy, preferring the
+active draft. Other versions remain under 稿件 → ⋯ → 查看归档文章 as 本机副本.
+Restoring a copy gives it a separate filename. Same-title files keep their
+own paths. Before resolving a conflict, open the status pill and compare
+the two versions. Choosing the remote version first archives local changes.
+Choosing the local version checks the remote revision again.
 
 ## Install
 
@@ -69,9 +86,8 @@ updates it automatically). On a device whose WebView was never updated, for
 example Chrome 74 on a stock Android 10 image, everything still works, but
 parts of write.html's layout (`min()`/`max()` padding, flex `gap`) degrade.
 On Android 8–10, the first save asks for storage permission so the app can
-write to `Documents/`. APKs built with the fixed key can update each other on
-the same device. When switching from an APK signed with a different key,
-export all notes, uninstall that version, and install the fixed-key APK.
+write to `Documents/`. Keep the installed app and its data when signatures differ.
+Use a build from the same signing channel.
 
 ## Using it
 
@@ -91,7 +107,7 @@ export all notes, uninstall that version, and install the fixed-key APK.
   Key 只在本机用 Android Keystore 加密保存，不进笔记或同步；私密库不启用语音。
 - **Export**: 导出 → 分享 / 导出 .md opens the Android share sheet.
 - **PC sync**: plug in over USB and copy `Documents/pilog/posts/` into the repo's
-  `blogs/posts/`. This is a one-way copy; there is no sync engine.
+  `blogs/posts/`. The Android mirror also reads changed Markdown on resume.
 - **Images**: the write page keeps a local image library. Open it with the
   image button at the right edge of the format bar, or 稿件 ⋯ → 图片库; take a
   photo, pick from the gallery, paste, or drag an image in. Crop, rotate 90°,
@@ -124,7 +140,7 @@ export all notes, uninstall that version, and install the fixed-key APK.
   and article from the cascading dropdowns. Selecting an article loads its
   original source from `pilog` into the editor.
 - **piwiki**: shown as disabled until the piwiki repo exists. To enable it
-  later, set `PIWIKI.repo` in `web/native.js`.
+  later, set `PIWIKI.repo` in `web/platform-android.js`.
 
 ## Test
 
@@ -133,6 +149,8 @@ npm --prefix mobile run sync
 python -m playwright install chromium
 python tests/test_write.py
 python tests/test_write_drafts.py
+python tests/test_write_sync.py
+python tests/test_write_images.py
 python tests/test_write_live.py
 ```
 
@@ -251,7 +269,7 @@ and need Playwright's chromium.
 
 ### 0.1.0
 
-- Capacitor 8 Android app (min SDK 26, target 36) that ships `tools/write.html`
+- Capacitor 8 Android app (min SDK 26, target 36) that ships `apps/write/`
   offline, built from source by `scripts/build-web.mjs` without forking it.
 - Drafts are mirrored as pilog-compatible `.md` files under `Documents/pilog/posts/`,
   following renames and deletes.

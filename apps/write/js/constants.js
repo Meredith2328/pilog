@@ -32,8 +32,8 @@ export const CALLOUTS = {
 };
 
 export const KNOWN_FM = [
-  "title", "date", "tags", "preview", "preview_image", "feature", "pin",
-  "highlight", "hidden", "order", "chapters_per_page", "draft", "view",
+  "title", "date", "tags", "preview", "preview_image", "feature", "pin", "pinned",
+  "highlight", "hidden", "order", "chapters_per_page", "draft", "view", "archived", "category",
 ];
 
 export const PIX = {

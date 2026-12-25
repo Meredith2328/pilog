@@ -121,7 +121,7 @@
               </div>
               <input class="inp mono" id="f-fpath" data-f="featurePath" type="text" placeholder="assets/hero.png" style="margin-top:10px" autocomplete="off" autocapitalize="none" spellcheck="false" hidden>
             </div>
-            <label class="sw-row"><span class="t"><b>置顶</b><small><code>pin</code> · 只影响卡片视图</small></span><input class="sw" type="checkbox" data-f="pin"></label>
+            <label class="sw-row"><span class="t"><b>置顶</b><small><code>pin</code> · 稿件列表与卡片视图均置顶</small></span><input class="sw" type="checkbox" data-f="pin"></label>
             <label class="sw-row"><span class="t"><b>高亮</b><small><code>highlight</code> · 三种视图都加黄色描边</small></span><input class="sw" type="checkbox" data-f="highlight"></label>
             <label class="sw-row"><span class="t"><b>隐藏</b><small><code>hidden</code> · 保留文件，但不生成页面</small></span><input class="sw" type="checkbox" data-f="hidden"></label>
             <div class="two" style="margin-top:18px">
@@ -319,6 +319,7 @@
     <button class="x" type="button" data-close aria-label="关闭">×</button>
   </div>
   <div class="sheet-b">
+    <div id="sync-conflict"></div>
     <div class="sub" style="margin-top:4px"><span>GITHUB 令牌 · Vault 与 PR 共用</span></div>
     <div class="file" style="margin-bottom:10px">
       <div class="file-path" id="tok-state">未设置</div>
@@ -376,12 +377,13 @@
         </label>
         <div class="two" style="margin-top:12px">
           <button class="pbtn primary compact block" type="button" id="btn-sync-save">保存并测试连接</button>
-          <button class="pbtn compact block" type="button" id="btn-sync-pull">远端列表 ›</button>
+          <button class="pbtn compact block" type="button" id="btn-sync-pull-now">↓ 拉取远端更新</button>
         </div>
         <div class="two" style="margin-top:8px">
-          <button class="pbtn compact block" type="button" id="btn-sync-flush">同步待发队列</button>
-          <button class="pbtn danger compact block" type="button" id="btn-sync-clear">清空配置</button>
+          <button class="pbtn compact block" type="button" id="btn-sync-flush">↑ 同步待发队列</button>
+          <button class="pbtn compact block" type="button" id="btn-sync-pull">远端列表 ›</button>
         </div>
+        <button class="pbtn danger compact block" type="button" id="btn-sync-clear" style="margin-top:8px">清空配置</button>
       </div>
     </details>
 
@@ -442,10 +444,50 @@
     </details>
 
     <label class="sw-row">
-      <span class="t"><b>保存后自动同步 Vault</b></span>
+      <span class="t"><b>完成编辑后自动同步 Vault</b></span>
       <input class="sw" type="checkbox" id="sync-auto" checked>
     </label>
     <div id="sync-msg"></div>
+
+    <!-- Live connection status & Update History -->
+    <div class="sub" style="margin-top:16px"><span>同步状态与更新历史</span></div>
+    <div class="sync-status-card" id="sync-status-card">
+      <div class="sync-st-top">
+        <i id="sync-st-dot"></i>
+        <b id="sync-st-title">未配置同步</b>
+        <span class="sync-st-meta" id="sync-st-head"></span>
+      </div>
+      <div class="sync-st-sub" id="sync-st-sub">配置并启用 Pinotes Hub 后可实时查看连接状态与收发回执。</div>
+    </div>
+
+    <div class="sh-bar">
+      <div class="seg" id="sh-tab" role="group" aria-label="更新历史来源">
+        <button type="button" data-sh-tab="local" aria-pressed="true">本机历史</button>
+        <button type="button" data-sh-tab="remote" aria-pressed="false">远端收件</button>
+      </div>
+      <div class="sh-tools">
+        <button class="sh-mini" type="button" id="btn-sh-refresh">刷新</button>
+        <button class="sh-mini" type="button" id="btn-sh-clear">清空</button>
+      </div>
+    </div>
+    <div class="sh-list" id="sync-history-list">
+      <p class="hint">暂无同步更新记录。</p>
+    </div>
+
+    <label class="sw-row" style="margin-top:14px">
+      <span class="t"><b>DEBUG 同步日志</b><small>仅在当前页面记录状态和耗时，关闭后清空</small></span>
+      <input class="sw" type="checkbox" id="sync-debug">
+    </label>
+    <div class="sync-debug-box" id="sync-debug-box" hidden>
+      <div class="sync-debug-bar">
+        <span id="sync-debug-cnt">0 条日志</span>
+        <div class="sh-tools">
+          <button class="sh-mini" type="button" id="btn-debug-copy">复制日志</button>
+          <button class="sh-mini" type="button" id="btn-debug-clear">清空</button>
+        </div>
+      </div>
+      <pre class="sync-debug-pre" id="sync-debug-pre">(暂无日志)</pre>
+    </div>
   </div>
 </section>
 
@@ -533,7 +575,7 @@
           <button class="dmenu-btn" type="button" id="d-back" aria-label="返回全部稿件" hidden>←</button>
           <div class="dmenu-pop" id="d-menu-pop" hidden>
             <button type="button" data-open="remote">从连接器打开<span class="go">›</span></button>
-            <button type="button" id="btn-import">导入 .md<span class="go">↵</span></button>
+            <button type="button" id="btn-import">导入 .md（支持批量）<span class="go">↵</span></button>
             <button type="button" id="d-pub-queue" class="sep" data-open="publish">待发清单<small id="d-pub-badge"></small><span class="go">›</span></button>
             <button type="button" id="d-images" class="sep">图片库<span class="go">›</span></button>
             <button type="button" id="d-archived">查看归档文章<span class="go">›</span></button>
@@ -543,7 +585,7 @@
       </div>
     </div>
     <div id="draft-list"></div>
-    <input type="file" id="file-in" accept=".md,.markdown,text/markdown,text/plain" hidden>
+    <input type="file" id="file-in" accept=".md,.markdown,text/markdown,text/plain" multiple hidden>
   </div>
 </section>
 

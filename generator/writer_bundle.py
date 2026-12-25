@@ -20,6 +20,7 @@ WRITER_JS_MODULES = [
     "js/markdown.js",
     "js/store.js",
     "js/images.js",
+    "js/connectors/history.js",
     "js/connectors/credentials.js",
     "js/connectors/hub.js",
     "js/connectors/gh-vault.js",
